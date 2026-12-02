@@ -1,0 +1,94 @@
+name: Release Studio
+
+# Builds DrayspoStudio.exe on Windows and publishes it as release studio-v<VERSION>,
+# which Studio's UPDATE NOW downloads. Runs when tools/studio/VERSION changes on main.
+# To release: add a "## X.Y.Z — date" section to tools/studio/CHANGELOG.md, set VERSION, push.
+on:
+  push:
+    branches: [main]
+    paths: [tools/studio/VERSION]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-studio
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Read the version
+        id: v
+        run: |
+          $v = (Get-Content tools/studio/VERSION -Raw).Trim()
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "tools/studio/VERSION must look like 1.2.3, got '$v'" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          gh release view "studio-v$v" --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            "exists=true" >> $env:GITHUB_OUTPUT
+            Write-Host "::notice::studio-v$v already exists, so nothing was built."
+          } else {
+            "exists=false" >> $env:GITHUB_OUTPUT
+          }
+          exit 0
+
+      - uses: actions/setup-python@v5
+        if: steps.v.outputs.exists == 'false'
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        if: steps.v.outputs.exists == 'false'
+        run: python -m pip install -r tools/studio/requirements.txt -r tools/studio/requirements-build.txt
+
+      - name: Self-test from source
+        if: steps.v.outputs.exists == 'false'
+        run: |
+          python tools/studio/studio.py --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Studio's self-test failed" }
+
+      - name: Build the exe
+        if: steps.v.outputs.exists == 'false'
+        run: pyinstaller tools/studio/build/studio.spec --noconfirm --distpath build/dist --workpath build/work
+
+      - name: Self-test the exe
+        if: steps.v.outputs.exists == 'false'
+        run: |
+          $p = Start-Process -FilePath build/dist/DrayspoStudio/DrayspoStudio.exe -ArgumentList "--self-test" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            Get-Content (Join-Path $env:TEMP "drayspo-selftest-error.log") -ErrorAction SilentlyContinue
+            throw "The built exe failed its self-test (exit $($p.ExitCode))"
+          }
+
+      - name: Package
+        if: steps.v.outputs.exists == 'false'
+        run: |
+          $v = "${{ steps.v.outputs.version }}"
+          $zip = "DrayspoStudio-$v-win64.zip"
+          Compress-Archive -Path build/dist/DrayspoStudio -DestinationPath $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          Set-Content -Path "$zip.sha256" -Value "$hash  $zip" -NoNewline -Encoding ascii
+          $md = Get-Content tools/studio/CHANGELOG.md -Raw
+          $m = [regex]::Match($md, "(?ms)^## $([regex]::Escape($v))\b[^\r\n]*\r?\n(.*?)(?=^## |\z)")
+          $notes = if ($m.Success -and $m.Groups[1].Value.Trim()) { $m.Groups[1].Value.Trim() } else { "Drayspo Studio $v" }
+          Set-Content -Path notes.md -Value $notes -Encoding utf8
+
+      - name: Create the release
+        if: steps.v.outputs.exists == 'false'
+        run: |
+          $v = "${{ steps.v.outputs.version }}"
+          gh release create "studio-v$v" "DrayspoStudio-$v-win64.zip" "DrayspoStudio-$v-win64.zip.sha256" `
+            --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Drayspo Studio v$v" --notes-file notes.md
+          "### Released studio-v$v" >> $env:GITHUB_STEP_SUMMARY

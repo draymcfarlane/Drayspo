@@ -1,79 +1,77 @@
 # Drayspo Studio
 
-A small desktop app for editing drayspo.com: profile, sections, thoughts, projects, experience, skills, theme colors, your Apple Music playlist, and a live "now playing".
+A desktop app for editing drayspo.com: profile, categories and sections, thoughts, projects, tools, experience, skills, theme colours, your hero card, your resume, your Apple Music playlist, and a live "now playing".
 
 ```
- Studio (your PC)
-   ├─ edit ──► local draft  (~/.drayspo-studio/draft.json, autosaved)
-   ├─ Preview ─► the real site on http://127.0.0.1:4321 with your draft
+ Studio (DrayspoStudio.exe)
+   ├─ edit ──► local draft  (%USERPROFILE%\.drayspo-studio\draft.json, autosaved)
+   ├─ Preview draft ─► the real site on http://127.0.0.1:4321 with your draft
    ├─ Save draft to GitHub ─► content branch: content/draft.json   (never shipped)
-   ├─ Publish ─► content/live.json  +  runs "Publish to drayspo.com"
+   ├─ Publish v1.2.3 ─► content/live.json  +  runs "Publish to drayspo.com"  →  release site-v1.2.3
    └─ Now playing ─► now-playing branch: now-playing.json  (read by the site every minute)
 ```
 
-Nothing reaches the live site until you press **Publish**. The publish workflow validates the content against the site's schema before building, so a bad edit fails the build instead of breaking the page.
+Nothing reaches the live site until you press **Publish**. The publish workflow checks the content against the site's schema before building, so a bad edit fails the build instead of breaking the page.
 
-## Security
+## Install
 
-- The site is static, so there's no endpoint anyone could post changes to. Every write goes through the GitHub API.
-- Studio only connects with a token that belongs to the repo owner (`draymcfarlane`) and can push to the repo. A token from any other account is rejected.
-- The token lives in your system keychain (Windows Credential Manager), never in a file in the repo.
-- The preview server listens on `127.0.0.1` only, so other devices on your network can't see it.
-- Keep 2FA on your GitHub account, and give the token an expiry date.
+1. **Install Bun and Git** (Preview runs the site locally with them). `install-tools.bat` installs Bun with winget; get Git for Windows from git-scm.com if `git --version` doesn't work.
+2. **Double-click `install-studio.bat`.** It downloads the latest Studio from the repo's GitHub Releases, checks it, installs it in `%LOCALAPPDATA%\Programs\Drayspo Studio` (no admin needed) and adds **Drayspo Studio** to your Desktop and Start menu.
+3. **Open Studio** and paste your GitHub token when asked (first run only). Create it under GitHub › Settings › Developer settings › Fine-grained tokens:
+   - Repository access: **Only select repositories** › **Drayspo**
+   - Permissions: **Contents: Read and write** and **Actions: Read and write**
+   - An expiry date, with a reminder before it runs out.
 
-## One-time setup (Windows)
-
-1. **Add these files to the Drayspo repo** (your clone in `~/Downloads/drayspo-repo`). The sync workflow never touches `tools/` or `.github/`, so they're safe:
-   - `tools/studio/` (this folder)
-   - `tools/content/validate.ts`
-   - `.github/workflows/publish.yml` (replaces the current one)
-
-   Then commit and push to `main`.
-
-2. **Install the tools Studio uses.** In PowerShell, not MSYS2:
-   - Python 3.12 from python.org. Tick "Add python.exe to PATH". It includes tkinter, which the window needs.
-   - Git for Windows, if `git --version` doesn't work in PowerShell.
-   - Bun: `powershell -c "irm bun.sh/install.ps1 | iex"`
-
-   Check with `python --version`, `git --version` and `bun --version`.
-
-3. **Create a GitHub token.** Go to GitHub, then Settings › Developer settings › Fine-grained tokens › Generate new token, and set:
-   - Repository access: **Only select repositories**, then pick **Drayspo**.
-   - Permissions: **Contents: Read and write** and **Actions: Read and write**. Metadata (read) is added automatically.
-   - An expiry date. Put a reminder in your calendar for before it runs out.
-
-4. **Run Studio.** Double-click `tools/studio/start-studio.bat`. The first run creates a virtual environment and installs the dependencies. Paste the token when asked.
-
-   On its first connection, Studio creates the `content` branch from the current site's `default.json`. From then on, the content branch is where your content lives.
+The token lives in Windows Credential Manager, never in a file.
 
 ## Everyday use
 
-- **Edit** in the tabs. Every change is autosaved locally, and the status line shows whether the draft is saved to GitHub and whether it matches the live site.
-- **Preview draft** builds and opens the real site with your draft. The first time takes a minute, because it downloads the site code and installs its packages. After that, press Preview again after an edit to refresh it.
-- **Save draft to GitHub** backs up your draft and lets you continue on another computer. It does not change the live site.
-- **Publish** saves the draft, marks it live, runs the publish workflow, and tells you when drayspo.com has updated.
-- **Thoughts:** use *Estimate minutes from post* for the read time (about 200 words a minute), and *Set link from title* to give the post a readable link (`#thoughts/<id>`).
-- **Music:** paste a playlist link from Apple Music (Share › Copy Link). *Start syncing music* reads what's playing in the Apple Music app, iTunes, or music.apple.com in your browser every few seconds (Studio only reads iTunes when it's already open; it never starts it) and updates the site when the song changes. Album art and the song link come from Apple's public search. When you pause for more than 90 seconds, or close Studio, the site switches to "Not listening right now".
-- **Sections:** tick to show or hide sections, and use the arrows to reorder them. When the site's code gains new fields or sections (after a Lovable change), Studio adds them to your draft automatically, with new sections hidden, and lists them in the log.
-- **Resume:** *Choose new resume PDF…* checks that it's a real PDF with your name in it, sets its title and author to your name (removing Word's "Microsoft Word - ….docx" title and any work sensitivity labels), and makes it the draft. Visitors always download it as `<your name>-Resume.pdf`. Like everything else, it goes live only when you Publish. Publishing also saves it to `public/resume.pdf` on `main` (what GitHub shows) and to the sync overlay, so a Lovable sync never brings the old copy back.
-- **Advanced:** the whole content file as JSON, for anything the tabs don't cover.
+- **Start-up.** A splash plays while Studio loads your draft, connects to GitHub, gets the latest content and checks for updates. If GitHub doesn't answer within 8 seconds, Studio opens offline and keeps trying.
+- **Sidebar.** Your tabs are grouped by your site's categories (Home, Work, Personal, Contact…), with Settings (Categories, Resume, Advanced) at the bottom. GitHub shows as "automatic": it reads your GitHub link.
+- **Categories.** Create, rename, reorder and delete categories, and move sections between them with **Move to…**. On the site, the menu shows your categories and each category shows only its own sections. Untick a section to hide it.
+- **Tools.** Paste a tool's link and press **+ Add tool**: Studio fetches the site's icon and name. **Refresh icon** tries again; **Choose icon file…** uses your own (PNG, ICO, SVG, JPG, WebP or GIF, up to 512 KB). Icons are published with your content, so visitors never load them from another site.
+- **Preview draft** builds and opens the real site with your draft. **Save draft to GitHub** backs it up without changing the live site.
+- **Publish** suggests the next version: a patch (1.2.3 → 1.2.4) when only content changed, a minor (→ 1.3.0) when the site's code changed since the last release. Change it if you like and add what changed. Studio follows the build until drayspo.com is updated and the release `site-vX.Y.Z` exists on GitHub. The version shows in the site's footer.
+- **Sync ▾** › *Pull latest content* reloads your draft from GitHub; *Sync from dev* brings Lovable's latest design and code into the repo.
+- **Thoughts:** *Estimate minutes from post* and *Set link from title* (`#thoughts/<id>`).
+- **Music:** paste an Apple Music playlist link. *Start syncing music* reads what's playing in Apple Music, iTunes or music.apple.com every few seconds and updates the site.
+- **Resume:** *Choose new resume PDF…* checks it contains your name and cleans Word's metadata. It goes live when you Publish.
+
+## Updates
+
+When a new Studio is out, Studio shows **A new version is ready** with what's new. **UPDATE NOW** saves your draft, downloads the new build (with progress), checks it against its checksum, and reopens Studio on the new version. **Later** keeps the update in the sidebar card and the bottom bar; **Check for updates** looks again any time.
+
+The previous version is kept: **Advanced › Roll back to the previous version** goes back to it.
+
+## Releases
+
+| Tag | Made by | When |
+|---|---|---|
+| `site-vX.Y.Z` | `publish.yml` | After a Publish has deployed successfully. Notes: your "What changed" plus the commits since the last site release. |
+| `studio-vX.Y.Z` | `release-studio.yml` | When `tools/studio/VERSION` changes on `main`. It tests and builds `DrayspoStudio-X.Y.Z-win64.zip` (+ `.sha256`) on Windows and attaches them. Notes come from `CHANGELOG.md`. |
+
+To release a new Studio: change the code, add a `## X.Y.Z — date` section to `CHANGELOG.md`, put `X.Y.Z` in `VERSION`, and push.
+
+## Running from source (development)
+
+`start-studio.bat` runs `studio.py` with Python 3.12 (it creates `.venv` and installs `requirements.txt`). In this mode **UPDATE NOW** tells you to `git pull` instead. Tests: `pip install pytest` then `python -m pytest tests` (the UI tests need a display). Build the exe locally with `pip install -r requirements-build.txt` and `pyinstaller build/studio.spec`. `python build/make_splash_frames.py` (needs Pillow and numpy) redraws the splash animation.
+
+## Security
+
+- The site is static, so there's no endpoint anyone could post changes to. Every write goes through the GitHub API with your token.
+- Studio only connects with a token that belongs to the repo owner (`draymcfarlane`) and can push to the repo.
+- Updates are only installed from this repo's releases, and only if the download matches its published SHA-256.
+- The preview server listens on `127.0.0.1` only.
+- Keep 2FA on your GitHub account, and give the token an expiry date.
 
 ## Where everything lives
 
 | Place | What's there |
 |---|---|
-| `content` branch | `content/draft.json` (your draft, never shipped), `content/live.json` (what the site is built from, written only by Publish), `content/resume-draft.pdf` and `content/resume.pdf`, `content/holo-photo.*` (hero photo) |
-| `now-playing` branch | `now-playing.json`: only the current song. Studio replaces the whole branch each time, so no listening history builds up |
-| `main` | The site code from Lovable, plus the published resume and hero photo in `public/` and `tools/upstream-sync/overlay/public/` |
-| Your PC | `%USERPROFILE%\.drayspo-studio\`: the working draft (`draft.json`, autosaved), draft resume and photo, settings, and the preview copy of the site (`site\`) |
+| `content` branch | `content/draft.json`, `content/live.json` (written only by Publish), the resume, the hero photo, and `content/media/tools/` (tool icons) |
+| `now-playing` branch | `now-playing.json`: only the current song |
+| `main` | The site code from Lovable, plus the published resume and hero photo |
+| `%LOCALAPPDATA%\Programs\Drayspo Studio` | The app. `_previous` holds the last version for rollback |
+| `%USERPROFILE%\.drayspo-studio` | Your working draft, settings, media and the preview copy of the site (`site\`) |
 
 Don't delete the `content` or `now-playing` branches: the site's build and the Music section read from them.
-
-**Sync from dev** (toolbar) runs the *Sync from upstream* workflow, which brings the latest design and code from your dev environment into `main`. Your content and the live site don't change until you use Preview draft and Publish.
-
-## Notes
-
-- Content is now owned by Studio. Use Lovable for design and code changes. On publish, Lovable's `default.json` is replaced by `content/live.json`.
-- The content branch keeps full history, so you can roll back any edit from GitHub. The now-playing branch keeps only the current song, so no listening history is stored.
-- GitHub caches the now-playing file for up to 5 minutes, so a new song can take a few minutes to appear on the site.
-- Settings such as the preview port are in `~/.drayspo-studio/settings.json`.

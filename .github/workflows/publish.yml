@@ -3,6 +3,8 @@ name: Publish to drayspo.com
 # Manual only: run from the Actions tab, or from Drayspo Studio's "Publish" button.
 # Content comes from content/live.json on the "content" branch, which Studio writes
 # only when you press Publish. Drafts (content/draft.json) never ship.
+# When live.json carries release.version (Studio's versioned Publish), a release
+# site-v<version> is created on the commit that was built, after the deploy succeeds.
 on:
   workflow_dispatch:
 
@@ -18,6 +20,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.release.outputs.sha }}
+      version: ${{ steps.release.outputs.version }}
     steps:
       - name: Check out site
         uses: actions/checkout@v4
@@ -52,11 +57,27 @@ jobs:
           else
             echo "No published content yet; using the site's built-in default.json."
           fi
+          if [ -d _content/content/media ]; then
+            mkdir -p public/media
+            cp -R _content/content/media/. public/media/
+            echo "Using published media (tool icons) from the content branch."
+          fi
           if [ -f _content/content/resume.pdf ]; then
             head -c 5 _content/content/resume.pdf | grep -q '%PDF-' || { echo "::error::content/resume.pdf is not a PDF"; exit 1; }
             cp _content/content/resume.pdf public/resume.pdf
             echo "Using the published resume from the content branch."
           fi
+
+      - name: Read the release version
+        id: release
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          v=""
+          if [ -f _content/content/live.json ]; then v=$(jq -r '.release.version // empty' _content/content/live.json); fi
+          if [ -n "$v" ] && ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::release.version in live.json must look like 1.2.3, got '$v'"; exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
 
       - name: Test
         run: bun run test
@@ -80,3 +101,49 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  release:
+    needs: [build, deploy]
+    if: needs.build.outputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      V: ${{ needs.build.outputs.version }}
+      SHA: ${{ needs.build.outputs.sha }}
+    steps:
+      - name: Check out site history
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check out published content
+        uses: actions/checkout@v4
+        with:
+          ref: content
+          path: _content
+          persist-credentials: false
+
+      - name: Create the release
+        run: |
+          if gh release view "site-v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice::site-v$V already exists, so no new release was made."
+            exit 0
+          fi
+          jq -r '.release.notes // empty' _content/content/live.json > notes.md
+          prev=$(git tag --list 'site-v*' --sort=-v:refname | head -n1)
+          {
+            echo
+            if [ -n "$prev" ]; then
+              echo "### Changes since $prev"
+              git log --format='- %s (%h)' "$prev..$SHA" -- . ':(exclude)tools'
+            else
+              echo "First release."
+            fi
+          } >> notes.md
+          gh release create "site-v$V" --repo "$GITHUB_REPOSITORY" --target "$SHA" \
+            --title "drayspo.com v$V" --notes-file notes.md
+          echo "### Released site-v$V" >> "$GITHUB_STEP_SUMMARY"

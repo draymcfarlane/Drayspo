@@ -41,21 +41,34 @@ from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
 import keyring
 import requests
 
+import categories
+import paths
 import resume_pdf
+import tool_icons
+import update_ui
+import updater
+import versioning
+from splash import Splash
 
 APP = "Drayspo Studio"
 KEYRING_SERVICE = "drayspo-studio"
-HOME = Path.home() / ".drayspo-studio"
-SETTINGS_FILE = HOME / "settings.json"
-DRAFT_FILE = HOME / "draft.json"
-RESUME_DRAFT = HOME / "resume-draft.pdf"
+STUDIO_VERSION = paths.read_version()
+HOME = SETTINGS_FILE = DRAFT_FILE = RESUME_DRAFT = PHOTO_DIR = STATE_FILE = SITE_DIR = Path()
+
+
+def configure_paths(home: Path) -> None:
+    """Point every data file at `home` (your %USERPROFILE%\\.drayspo-studio)."""
+    global HOME, SETTINGS_FILE, DRAFT_FILE, RESUME_DRAFT, PHOTO_DIR, STATE_FILE, SITE_DIR
+    HOME = Path(home)
+    SETTINGS_FILE, DRAFT_FILE, RESUME_DRAFT = HOME / "settings.json", HOME / "draft.json", HOME / "resume-draft.pdf"
+    PHOTO_DIR, STATE_FILE, SITE_DIR = HOME / "media", HOME / "state.json", HOME / "site"
+
+
 RESUME_DRAFT_PATH, RESUME_LIVE_PATH = "content/resume-draft.pdf", "content/resume.pdf"
 OWNER_NAME = "Dray McFarlane"  # used when the content has no name
-PHOTO_DIR = HOME / "media"     # hero photo drafts, named holo-photo.<ext>
 PHOTO_TYPES = {b"\x89PNG": ".png", b"\xff\xd8\xff": ".jpg", b"RIFF": ".webp"}
 MAX_PHOTO = 6 * 1024 * 1024
-STATE_FILE = HOME / "state.json"
-SITE_DIR = HOME / "site"
+configure_paths(paths.data_dir())
 
 DEFAULT_SETTINGS = {
     "owner": "draymcfarlane",
@@ -70,10 +83,9 @@ DEFAULT_SETTINGS = {
     "browser_music": True,   # also pick up Apple Music playing in a browser (music.apple.com)
 }
 
-SECTION_LABELS = {
-    "hero": "Home", "about": "About", "experience": "Experience", "projects": "Projects",
-    "github": "GitHub", "music": "Music", "thoughts": "Thoughts", "skills": "Skills", "contact": "Contact",
-}
+SECTION_LABELS = categories.SECTION_LABELS
+# How Studio names sections (the site calls the hero "Home"; in Studio that's a category).
+SECTION_NAMES = {**categories.SECTION_LABELS, "hero": "Hero"}
 
 # Colors match the site's dark theme.
 BG, PANEL, FIELD, TEXT, MUTED, PRIMARY, ACCENT = "#0B0B14", "#16131F", "#1E1B2B", "#F5F5F7", "#A9A6BC", "#7C3AED", "#F472B6"
@@ -154,7 +166,7 @@ def merge_missing(target, source, hidden_sections=None):
 def ensure_shape(cfg: dict) -> dict:
     """Fill in sections Studio edits, so older content still works."""
     c = cfg.setdefault("content", {})
-    for key in ("experience", "projects", "skills", "links", "thoughts"):
+    for key in ("experience", "projects", "skills", "links", "thoughts", "tools"):
         c.setdefault(key, [])
     music = c.setdefault("music", {})
     music.setdefault("playlistUrl", "")
@@ -163,6 +175,8 @@ def ensure_shape(cfg: dict) -> dict:
     layout = cfg.setdefault("layout", {})
     layout.setdefault("sectionOrder", [])
     layout.setdefault("hiddenSections", [])
+    known = set(layout["sectionOrder"]) | set(layout["hiddenSections"])
+    categories.normalize(layout, known or None)
     return cfg
 
 
@@ -273,6 +287,18 @@ class GitHub:
             self._req("POST", self._url("/git/refs"), json={"ref": f"refs/heads/{branch}", "sha": c["sha"]})
         elif r.status_code != 200:
             raise GitHubError(f"Updating {branch} -> {r.status_code}: {r.text[:200]}")
+
+    def list_tags(self, prefix: str) -> list[str]:
+        r = self.s.get(self._url(f"/git/matching-refs/tags/{prefix}"), timeout=20)
+        if r.status_code == 404:
+            return []
+        if r.status_code != 200:
+            raise GitHubError(f"Listing tags -> {r.status_code}: {r.text[:200]}")
+        return [x["ref"].removeprefix("refs/tags/") for x in r.json()]
+
+    def compare_files(self, base: str, head: str) -> list[str]:
+        data = self._req("GET", self._url(f"/compare/{base}...{head}")).json()
+        return [f["filename"] for f in data.get("files") or []]
 
     def dispatch(self, workflow: str, ref: str) -> None:
         self._req("POST", self._url(f"/actions/workflows/{workflow}/dispatches"), json={"ref": ref})
@@ -442,6 +468,10 @@ def lookup_track(title: str, artist: str, strict: bool = False) -> tuple[str, st
 
 # --------------------------------------------------------------------------- local preview
 
+# Studio has no console window, so the git and bun it runs shouldn't open one either.
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 class Preview:
     """Runs the real site from a local copy of the repo, using your draft content."""
 
@@ -459,7 +489,7 @@ class Preview:
 
     def _run(self, *cmd, cwd=None):
         self.log("$ " + " ".join(cmd))
-        r = subprocess.run(list(cmd), cwd=cwd, capture_output=True, text=True)
+        r = subprocess.run(list(cmd), cwd=cwd, capture_output=True, text=True, creationflags=NO_WINDOW)
         if r.returncode != 0:
             raise RuntimeError((r.stderr or r.stdout).strip()[-1500:] or f"{cmd[0]} failed")
         return r.stdout
@@ -491,7 +521,8 @@ class Preview:
         script = SITE_DIR / "tools" / "content" / "validate.ts"
         if not script.exists():
             return "Skipped validation (tools/content/validate.ts isn't in the repo yet)."
-        r = subprocess.run(["bun", str(script), str(path)], cwd=str(SITE_DIR), capture_output=True, text=True)
+        r = subprocess.run(["bun", str(script), str(path)], cwd=str(SITE_DIR), capture_output=True, text=True,
+                           creationflags=NO_WINDOW)
         if r.returncode != 0:
             raise ValueError((r.stderr or r.stdout).strip())
         return r.stdout.strip()
@@ -508,7 +539,7 @@ class Preview:
         if self.running:
             return
         port = str(self.settings["preview_port"])
-        flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP | NO_WINDOW if os.name == "nt" else 0
         self.log(f"Starting preview on {self.url}")
         self.proc = subprocess.Popen(["bun", "run", "dev", "--host", "127.0.0.1", "--port", port, "--strictPort"],
                                      cwd=str(SITE_DIR), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -528,7 +559,7 @@ class Preview:
         if not self.running:
             return
         if os.name == "nt":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.proc.pid)], capture_output=True)
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.proc.pid)], capture_output=True, creationflags=NO_WINDOW)
         else:
             import signal
             try:
@@ -737,15 +768,91 @@ class ListEditor(ttk.Frame):
 
 # --------------------------------------------------------------------------- app
 
+class PublishDialog(tk.Toplevel):
+    """Publish to drayspo.com: confirm the version (suggested) and say what changed."""
+
+    def __init__(self, master, suggestion: str, reason: str, last: str | None, on_publish):
+        super().__init__(master, bg=PANEL)
+        self.title("Publish to drayspo.com")
+        self.transient(master)
+        self.resizable(False, False)
+        self.last, self.on_publish = last, on_publish
+        body = tk.Frame(self, bg=PANEL, padx=24, pady=20)
+        body.pack(fill="both", expand=True)
+        tk.Label(body, text="Publish to drayspo.com", bg=PANEL, fg=TEXT, font=("Segoe UI Semibold", 15)).pack(anchor="w")
+        tk.Label(body, text="Saves your draft, marks it live and rebuilds the site. The version goes in the footer "
+                            "and on the GitHub release.", bg=PANEL, fg=MUTED, wraplength=440, justify="left",
+                 font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 14))
+        row = tk.Frame(body, bg=PANEL)
+        row.pack(anchor="w")
+        tk.Label(row, text="Version", bg=PANEL, fg=MUTED, font=("Segoe UI", 10)).pack(side="left")
+        self.version_var = tk.StringVar(value=suggestion)
+        e = ttk.Entry(row, textvariable=self.version_var, width=12)
+        e.pack(side="left", padx=10)
+        self.reason_lbl = tk.Label(body, text=reason, bg=PANEL, fg=MUTED, font=("Segoe UI", 9))
+        self.reason_lbl.pack(anchor="w", pady=(6, 0))
+        self.error_lbl = tk.Label(body, text="", bg=PANEL, fg="#FCA5A5", font=("Segoe UI", 9))
+        self.error_lbl.pack(anchor="w")
+        tk.Label(body, text="What changed (optional)", bg=PANEL, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w", pady=(10, 4))
+        self.notes = tk.Text(body, height=4, width=56, wrap="word", bg=FIELD, fg=TEXT, insertbackground=TEXT,
+                             relief="flat", font=("Segoe UI", 10), padx=8, pady=6)
+        self.notes.pack(anchor="w")
+        btns = tk.Frame(body, bg=PANEL)
+        btns.pack(anchor="e", pady=(16, 0))
+        ttk.Button(btns, text="Cancel", command=self.destroy).pack(side="right")
+        self.publish_btn = ttk.Button(btns, text="", style="Accent.TButton", command=self.confirm)
+        self.publish_btn.pack(side="right", padx=8)
+        self.version_var.trace_add("write", lambda *_: self._sync_button())
+        self._sync_button()
+        e.focus_set()
+        e.bind("<Return>", lambda _e: self.confirm())
+
+    def _sync_button(self):
+        v = self.version_var.get().strip()
+        self.publish_btn.configure(text=f"Publish v{v}" if v else "Publish")
+        self.error_lbl.configure(text="")
+
+    def confirm(self):
+        v = self.version_var.get().strip().lstrip("v")
+        err = versioning.validate_new(v, self.last)
+        if err:
+            self.error_lbl.configure(text=err)
+            return
+        notes = self.notes.get("1.0", "end").strip()
+        self.destroy()
+        self.on_publish(v, notes)
+
+
+STARTUP_STEPS = ("Loading your settings and draft", "Connecting to GitHub", "Getting the latest content",
+                 "Checking for updates", "Building the editor")
+TAB_NAMES = ("Profile", "Hero card", "Experience", "Skills", "Projects", "Tools", "Thoughts", "Music", "Contact",
+             "Categories", "Resume", "Advanced")
+
+
 class Studio(tk.Tk):
-    def __init__(self):
+    def __init__(self, start_connect: bool = True, startup_timeout: float = 8.0):
         super().__init__()
-        self.title(APP)
+        if start_connect:
+            self.withdraw()  # the splash shows while Studio loads
+        configure_paths(paths.data_dir())
+        self.revealed = not start_connect
+        self.offline = False
+        self.splash = None
+        self._finishing = False
+        self._after_reveal: list = []
+        self.title(f"{APP} v{STUDIO_VERSION}")
         self._set_icon()
-        self.geometry("1460x860")
-        self.minsize(1220, 680)
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        self.geometry(f"{min(1460, sw - 40)}x{min(900, sh - 80)}")
+        self.minsize(min(1220, sw - 40), min(720, sh - 80))
         self.configure(bg=BG)
         HOME.mkdir(parents=True, exist_ok=True)
+        self.current_tab = "Profile"
+        self._side_buttons: dict[str, tk.Button] = {}
+        self.available_update: updater.Update | None = None
+        self.update_dialog: update_ui.UpdateDialog | None = None
+        self._dismissed_update: str | None = None
+        self._side_index: list[tuple[str, str]] = []
         self.settings = {**DEFAULT_SETTINGS, **load_json(SETTINGS_FILE, {})}
         self.sync = load_json(STATE_FILE, {})  # remote shas and fingerprints
         self.draft: dict = ensure_shape(load_json(DRAFT_FILE, {}))
@@ -755,6 +862,8 @@ class Studio(tk.Tk):
         self.np_on = False
         self.np_last = None
         self.busy = False
+        self.watch_delays = (8, 15)  # seconds before the first and between later checks of a GitHub run
+        self.publish_dialog = None
         self.tasks: list[dict] = []
         self.errors: list[tuple[str, str, str]] = []
         self._task_seq = 0
@@ -764,17 +873,20 @@ class Studio(tk.Tk):
         self._style()
         self._build()
         self.protocol("WM_DELETE_WINDOW", self.on_close)
-        self.after(200, self.connect)
-        self.after(120_000, self.periodic_sync)
+        self._after_update_start()
+        if start_connect:
+            self.splash = Splash(self, STUDIO_VERSION, paths.resource("assets", "splash"))
+            self.after(60, lambda: self.startup(startup_timeout))
+            self.after(120_000, self.periodic_sync)
 
     # ---------------------------------------------------------------- look
     def _set_icon(self):
-        here = Path(__file__).resolve().parent
+        here = paths.app_dir()
         try:
             if os.name == "nt" and (here / "studio.ico").exists():
                 self.iconbitmap(default=str(here / "studio.ico"))
             elif (here / "studio.png").exists():
-                self._icon = tk.PhotoImage(file=str(here / "studio.png"))
+                self._icon = tk.PhotoImage(master=self, file=str(here / "studio.png"))
                 self.iconphoto(True, self._icon)
         except tk.TclError:
             pass
@@ -801,6 +913,12 @@ class Studio(tk.Tk):
         s.configure("TNotebook", background=BG, borderwidth=0)
         s.configure("TNotebook.Tab", background=BG, foreground=MUTED, padding=(16, 8), borderwidth=0)
         s.map("TNotebook.Tab", background=[("selected", PANEL)], foreground=[("selected", TEXT)])
+        s.configure("Hidden.TNotebook", background=BG, borderwidth=0, tabmargins=0, bordercolor=BG, lightcolor=BG, darkcolor=BG)
+        s.configure("TEntry", bordercolor=FIELD, lightcolor=FIELD, darkcolor=FIELD)
+        s.configure("TCheckbutton", indicatorbackground=FIELD, indicatorforeground=TEXT)
+        s.configure("Vertical.TScrollbar", background=FIELD, troughcolor=BG, bordercolor=BG, arrowcolor=MUTED,
+                    lightcolor=FIELD, darkcolor=FIELD)
+        s.layout("Hidden.TNotebook.Tab", [])
 
     def _build(self):
         top = ttk.Frame(self, padding=(18, 14))
@@ -813,8 +931,13 @@ class Studio(tk.Tk):
         ttk.Button(top, text="Preview draft", command=self.open_preview).pack(side="right", padx=8)
         ttk.Button(top, text="View live site", command=lambda: webbrowser.open(self.settings["live_url"])).pack(side="right", padx=(8, 0))
         ttk.Button(top, text="Save draft to GitHub", command=self.push_draft).pack(side="right")
-        ttk.Button(top, text="Pull latest", command=lambda: self.pull(force=True)).pack(side="right", padx=8)
-        ttk.Button(top, text="Sync from dev", command=self.sync_from_lovable).pack(side="right")
+        sync = tk.Menubutton(top, text="Sync ▾", bg=FIELD, fg=TEXT, activebackground="#2A2638", activeforeground=TEXT,
+                             relief="flat", bd=0, padx=14, pady=6, font=("Segoe UI", 10))
+        menu = tk.Menu(sync, tearoff=False, bg=PANEL, fg=TEXT, activebackground=PRIMARY, activeforeground="#FFFFFF")
+        menu.add_command(label="Pull latest content", command=lambda: self.pull(force=True))
+        menu.add_command(label="Sync from dev", command=self.sync_from_lovable)
+        sync.configure(menu=menu)
+        sync.pack(side="right", padx=8)
 
         self.logbox = tk.Text(self, height=4, bg=PANEL, fg=MUTED, relief="flat", font=("Consolas", 9), padx=10, pady=6)
         self.logbox.pack(side="bottom", fill="x", padx=18, pady=(0, 14))
@@ -822,6 +945,10 @@ class Studio(tk.Tk):
         bottom.pack(side="bottom", fill="x")
         self.status = ttk.Label(bottom, text="", style="Muted.TLabel")
         self.status.pack(side="left")
+        self.check_btn = ttk.Button(bottom, text="Check for updates", command=lambda: self.check_updates(manual=True))
+        self.check_btn.pack(side="right")
+        self.bottom_update_lbl = ttk.Label(bottom, text="", style="TLabel")
+        self.bottom_update_lbl.pack(side="right", padx=12)
 
         # Confirmation / failure banner, shown for a few seconds when something finishes.
         self.banner = tk.Label(self, text="", anchor="w", padx=16, pady=8, font=("Segoe UI Semibold", 10))
@@ -829,15 +956,75 @@ class Studio(tk.Tk):
 
         body = ttk.Frame(self)
         body.pack(fill="both", expand=True, padx=18)
+        self._build_sidebar(body)
         self._build_activity(body)
-        self.nb = ttk.Notebook(body)
+        self.nb = ttk.Notebook(body, style="Hidden.TNotebook")
         self.nb.pack(side="left", fill="both", expand=True)
         self.tabs = {}
-        for name in ("Profile", "Hero card", "Sections", "Thoughts", "Projects", "Experience", "Skills", "Music", "Resume", "Advanced"):
+        for name in TAB_NAMES:
             f = ttk.Frame(self.nb, padding=16)
             self.nb.add(f, text=name)
             self.tabs[name] = f
         self.build_tabs()
+
+    # ---------------------------------------------------------------- sidebar
+    def _build_sidebar(self, parent):
+        self.side = tk.Frame(parent, bg=PANEL, width=210)
+        self.side.pack(side="left", fill="y", padx=(0, 14))
+        self.side.pack_propagate(False)
+        self.side_rows = tk.Frame(self.side, bg=PANEL)
+        self.side_rows.pack(fill="both", expand=True, padx=8, pady=(6, 0))
+        self.version_lbl = tk.Label(self.side, text=f"v{STUDIO_VERSION}", bg=PANEL, fg=MUTED, font=("Segoe UI", 9), anchor="w")
+        self.version_lbl.pack(side="bottom", fill="x", padx=14, pady=(8, 12))
+        self.update_card = update_ui.UpdateCard(self.side)  # shown when an update is available
+        self.update_card.pack(side="bottom", fill="x", padx=10)
+
+    def rebuild_sidebar(self):
+        """Group the tabs under your site's categories, with Settings last."""
+        for w in self.side_rows.winfo_children():
+            w.destroy()
+        self._side_buttons, self._side_index = {}, []
+        lay = self.draft["layout"]
+        for g in categories.sidebar_model(lay, lay.get("hiddenSections", [])):
+            if g["label"] == "Settings":
+                tk.Frame(self.side_rows, bg="#2A2638", height=1).pack(fill="x", padx=6, pady=(10, 0))
+            tk.Label(self.side_rows, text=g["label"].upper(), bg=PANEL, fg="#8C88A3", font=("Segoe UI Semibold", 8),
+                     anchor="w").pack(fill="x", padx=12, pady=(10, 2))
+            if not g["rows"]:
+                tk.Label(self.side_rows, text="No sections yet", bg=PANEL, fg="#8C88A3", font=("Segoe UI", 9),
+                         anchor="w").pack(fill="x", padx=22, pady=2)
+                self._side_index.append((g["label"], "No sections yet"))
+                continue
+            for r in g["rows"]:
+                label = r["label"] + (" · hidden" if r["hidden"] else "")
+                if r["kind"] == "auto":
+                    tk.Label(self.side_rows, text=f"{r['label']} · automatic", bg=PANEL, fg="#8C88A3",
+                             font=("Segoe UI", 10), anchor="w").pack(fill="x", padx=22, pady=3)
+                    self._side_index.append((g["label"], f"{r['label']} · automatic"))
+                    continue
+                b = tk.Button(self.side_rows, text=label, anchor="w", relief="flat", bd=0, highlightthickness=0,
+                              padx=14, pady=4, font=("Segoe UI", 10), cursor="hand2",
+                              command=lambda t=r["tab"]: self.show_tab(t))
+                b.pack(fill="x", padx=0)
+                self._side_buttons[r["tab"]] = b
+                self._side_index.append((g["label"], label))
+        self._style_sidebar()
+
+    def _style_sidebar(self):
+        for tab, b in self._side_buttons.items():
+            on = tab == self.current_tab
+            hidden = b.cget("text").endswith("· hidden")
+            b.configure(bg="#2A2340" if on else PANEL, fg="#FFFFFF" if on else (MUTED if hidden else "#CFCCE0"),
+                        activebackground="#2A2340", activeforeground="#FFFFFF",
+                        font=("Segoe UI Semibold", 10) if on else ("Segoe UI", 10))
+
+    def sidebar_rows(self) -> list[tuple[str, str]]:
+        return list(self._side_index)
+
+    def show_tab(self, name: str):
+        self.current_tab = name
+        self.nb.select(self.tabs[name])
+        self._style_sidebar()
 
     # ---------------------------------------------------------------- activity panel
     def _build_activity(self, parent):
@@ -992,7 +1179,8 @@ class Studio(tk.Tk):
             for w in f.winfo_children():
                 w.destroy()
         self._profile_tab(self.tabs["Profile"])
-        self._sections_tab(self.tabs["Sections"])
+        self._contact_tab(self.tabs["Contact"])
+        self._categories_tab(self.tabs["Categories"])
         today = lambda: dt.date.today().isoformat()
         ListEditor(self.tabs["Thoughts"], self, ["content", "thoughts"],
                    [("title", "Title", "text"), ("date", "Date (YYYY-MM-DD)", "text"),
@@ -1012,10 +1200,15 @@ class Studio(tk.Tk):
         ListEditor(self.tabs["Skills"], self, ["content", "skills"],
                    [("category", "Category", "text"), ("items", "Skills (comma separated)", "tags")],
                    "category", lambda: {"category": "New category", "items": []}).pack(fill="both", expand=True)
+        self._tools_tab(self.tabs["Tools"])
         self._music_tab(self.tabs["Music"])
         self._resume_tab(self.tabs["Resume"])
         self._hero_tab(self.tabs["Hero card"])
         self._advanced_tab(self.tabs["Advanced"])
+        self.rebuild_sidebar()
+        if self.current_tab not in self.tabs:
+            self.current_tab = "Profile"
+        self.show_tab(self.current_tab)
         self.update_status()
 
     def _thought_extras(self, editor: ListEditor, row: int):
@@ -1063,8 +1256,7 @@ class Studio(tk.Tk):
         p = ttk.Frame(f, style="Panel.TFrame", padding=18)
         p.pack(fill="both", expand=True)
         c = self.draft["content"]
-        for i, (k, label) in enumerate([("name", "Name"), ("title", "Title"), ("tagline", "Tagline"),
-                                        ("location", "Location"), ("email", "Email")]):
+        for i, (k, label) in enumerate([("name", "Name"), ("title", "Title"), ("tagline", "Tagline")]):
             self._field(p, i, label, lambda k=k: c.get(k, ""), lambda v, k=k: c.__setitem__(k, v))
         self._field(p, 5, "About", lambda: c.get("about", ""), lambda v: c.__setitem__("about", v), multiline=True)
         colors = self.draft.get("theme", {}).get("colors", {})
@@ -1087,41 +1279,322 @@ class Studio(tk.Tk):
             btn.pack(side="left", padx=(0, 8))
         p.columnconfigure(1, weight=1)
 
-    def _sections_tab(self, f):
-        layout = self.draft["layout"]
-        order = layout["sectionOrder"]
+    def _contact_tab(self, f):
+        c = self.draft["content"]
         p = ttk.Frame(f, style="Panel.TFrame", padding=18)
-        p.pack(fill="both", expand=True)
-        ttk.Label(p, text="Order and visibility of the sections on the page.", style="Panel.TLabel").pack(anchor="w", pady=(0, 12))
-        box = ttk.Frame(p, style="Panel.TFrame")
-        box.pack(anchor="w")
+        p.pack(fill="x")
+        for i, (k, label) in enumerate([("email", "Email"), ("location", "Location")]):
+            self._field(p, i, label, lambda k=k: c.get(k, ""), lambda v, k=k: c.__setitem__(k, v))
+        p.columnconfigure(1, weight=1)
+        ttk.Label(f, text="Links (GitHub, LinkedIn, your resume…). The GitHub section reads your GitHub link.",
+                  style="Muted.TLabel").pack(anchor="w", pady=(14, 8))
+        ListEditor(f, self, ["content", "links"], [("label", "Label", "text"), ("url", "URL", "text")],
+                   "label", lambda: {"label": "New link", "url": ""}).pack(fill="both", expand=True)
 
-        def redraw():
-            for w in box.winfo_children():
-                w.destroy()
-            for i, sid in enumerate(order):
-                r = ttk.Frame(box, style="Panel.TFrame")
-                r.pack(fill="x", pady=3)
-                var = tk.BooleanVar(value=sid not in layout["hiddenSections"])
+    # ---------------------------------------------------------------- tools
+    def tool_media_dir(self) -> Path:
+        return HOME / "media"
 
-                def toggle(sid=sid, var=var):
-                    hs = layout["hiddenSections"]
-                    if var.get() and sid in hs:
-                        hs.remove(sid)
-                    elif not var.get() and sid not in hs:
-                        hs.append(sid)
-                    self.mark_dirty()
-                ttk.Checkbutton(r, text=SECTION_LABELS.get(sid, sid), variable=var, command=toggle, width=16).pack(side="left")
+    def _tools_tab(self, f):
+        ttk.Label(f, text="Tools you use. Paste a link and Studio grabs that site's icon. They go live when you Publish.",
+                  style="Muted.TLabel").pack(anchor="w", pady=(0, 10))
+        bar = ttk.Frame(f)
+        bar.pack(fill="x", pady=(0, 10))
+        self.tool_url_var = tk.StringVar()
+        e = ttk.Entry(bar, textvariable=self.tool_url_var, width=48)
+        e.pack(side="left")
+        e.bind("<Return>", lambda _e: self._add_tool_from_bar())
+        ttk.Button(bar, text="+ Add tool", style="Accent.TButton", command=self._add_tool_from_bar).pack(side="left", padx=8)
+        self._tool_fetched: dict[int, str] = {}
+        self.tools_editor = ListEditor(f, self, ["content", "tools"],
+                                       [("url", "Link", "text"), ("name", "Name", "text"), ("note", "Note (optional)", "text")],
+                                       "name", lambda: {"name": "", "url": "", "icon": "", "note": ""}, extra=self._tool_extras)
+        self.tools_editor.pack(fill="both", expand=True)
+        self.tools_editor.lb.bind("<<ListboxSelect>>", lambda e: self._update_tool_preview(), add="+")
+        self._update_tool_preview()
 
-                def mv(i=i, d=-1):
-                    j = i + d
-                    if 0 <= j < len(order):
-                        order[i], order[j] = order[j], order[i]
-                        self.mark_dirty()
-                        redraw()
-                ttk.Button(r, text="↑", width=3, command=lambda i=i: mv(i, -1)).pack(side="left", padx=4)
-                ttk.Button(r, text="↓", width=3, command=lambda i=i: mv(i, 1)).pack(side="left")
-        redraw()
+    def _tool_extras(self, editor: ListEditor, row: int):
+        ttk.Label(editor.form, text="Icon", style="Panel.TLabel").grid(row=row, column=0, sticky="nw", pady=(14, 6), padx=(0, 12))
+        box = ttk.Frame(editor.form, style="Panel.TFrame")
+        box.grid(row=row, column=1, sticky="w", pady=(14, 6))
+        self.tool_icon_lbl = tk.Label(box, width=64, height=64, bg="#334155", fg="#FFFFFF", font=("Segoe UI Semibold", 20))
+        self.tool_icon_lbl.pack(side="left")
+        right = ttk.Frame(box, style="Panel.TFrame")
+        right.pack(side="left", padx=14)
+        self.tool_info_lbl = ttk.Label(right, text="", style="Panel.TLabel")
+        self.tool_info_lbl.pack(anchor="w")
+        btns = ttk.Frame(right, style="Panel.TFrame")
+        btns.pack(anchor="w", pady=(8, 0))
+        ttk.Button(btns, text="Refresh icon", command=self._refresh_selected_icon).pack(anchor="w", fill="x")
+        ttk.Button(btns, text="Choose icon file…", command=self.choose_tool_icon).pack(anchor="w", fill="x", pady=(6, 0))
+        url_w, _ = editor.widgets["url"]
+        url_w.bind("<FocusOut>", lambda e: self._tool_url_committed(), add="+")
+
+    def _selected_tool(self) -> dict | None:
+        ed = getattr(self, "tools_editor", None)
+        if not ed or ed.index is None or not ed.items():
+            return None
+        return ed.items()[ed.index]
+
+    def _refresh_tools(self):
+        ed = getattr(self, "tools_editor", None)
+        if ed is not None and ed.winfo_exists():
+            ed.refresh()
+            self._update_tool_preview()
+
+    def _update_tool_preview(self):
+        if not getattr(self, "tool_icon_lbl", None) or not self.tool_icon_lbl.winfo_exists():
+            return
+        tool = self._selected_tool() or {}
+        path = tool_icons.local_path(self.tool_media_dir(), tool.get("icon", ""))
+        self._tool_img = None
+        if path and path.exists():
+            ext = path.suffix[1:]
+            if ext in ("png", "gif"):
+                try:
+                    img = tk.PhotoImage(master=self, file=str(path))
+                    self._tool_img = img.subsample(max(1, -(-max(img.width(), img.height()) // 64)))
+                except tk.TclError:
+                    self._tool_img = None
+            info = f"{ext.upper()} icon · {max(1, path.stat().st_size // 1024)} KB"
+        else:
+            info = "No icon yet. The site shows the first letter of the name instead."
+        letter = (tool.get("name") or "?")[:1].upper()
+        if self._tool_img:
+            self.tool_icon_lbl.configure(image=self._tool_img, text="", width=64, height=64)
+        else:
+            self.tool_icon_lbl.configure(image="", text=letter, width=3, height=1)
+        self.tool_info_lbl.configure(text=info)
+
+    def _add_tool_from_bar(self):
+        url = self.tool_url_var.get().strip()
+        if url:
+            self.tool_url_var.set("")
+            self.add_tool(url)
+
+    def add_tool(self, url: str, name: str = "", note: str = "") -> dict:
+        url = url.strip()
+        tool = {"name": name.strip() or tool_icons._host(url), "url": url, "icon": "", "note": note}
+        self.draft["content"].setdefault("tools", []).insert(0, tool)
+        if getattr(self, "tools_editor", None):
+            self.tools_editor.index = 0
+        self.mark_dirty()
+        self._refresh_tools()
+        self.fetch_tool_icon(tool, auto_name=not name.strip())
+        return tool
+
+    def _tool_url_committed(self):
+        tool = self._selected_tool()
+        if tool and tool.get("url") and self._tool_fetched.get(id(tool)) != tool["url"]:
+            self.fetch_tool_icon(tool, auto_name=not tool.get("name") or tool.get("name") == tool_icons._host(tool["url"]))
+
+    def _refresh_selected_icon(self):
+        tool = self._selected_tool()
+        if tool and tool.get("url"):
+            self.fetch_tool_icon(tool)
+
+    def fetch_tool_icon(self, tool: dict, auto_name: bool = False):
+        url = tool.get("url", "").strip()
+        if not url:
+            return
+        host = tool_icons._host(url)
+        media = self.tool_media_dir()
+        self._tool_fetched[id(tool)] = url
+
+        def go():
+            name, data, ext = tool_icons.fetch_icon(url, timeout=10)
+            slug = tool_icons.slug_for(name if (auto_name or not tool.get("name")) and name else tool.get("name", ""), url)
+            return name, tool_icons.store_icon(media, slug, data, ext)
+
+        def done(res):
+            name, icon = res
+            if auto_name and name and tool.get("name") in ("", host):
+                tool["name"] = name
+            tool["icon"] = icon
+            self.mark_dirty()
+            self._refresh_tools()
+        self.run_bg(f"Fetching the icon for {host}", go, done, ok=f"Icon for {host} saved", quiet=True)
+
+    def choose_tool_icon(self):
+        tool = self._selected_tool()
+        if not tool:
+            return messagebox.showinfo(APP, "Add or select a tool first.")
+        path = filedialog.askopenfilename(title="Choose an icon",
+                                          filetypes=[("Icons", "*.png *.ico *.svg *.jpg *.jpeg *.webp *.gif")])
+        if not path:
+            return
+        data = Path(path).read_bytes()
+        ext = tool_icons.sniff(data)
+        if not ext:
+            return messagebox.showerror(APP, "That file isn't a PNG, ICO, SVG, JPG, WebP or GIF image.")
+        if len(data) > tool_icons.MAX_ICON:
+            return messagebox.showerror(APP, "That icon is over 512 KB. Pick a smaller one (256×256 is plenty).")
+        slug = tool_icons.slug_for(tool.get("name", ""), tool.get("url", ""))
+        tool["icon"] = tool_icons.store_icon(self.tool_media_dir(), slug, data, ext)
+        self.mark_dirty()
+        self._refresh_tools()
+
+    def tool_icon_files(self) -> list[tuple[str, bytes]]:
+        """(file name, bytes) of every tool icon the draft uses."""
+        out = []
+        for t in self.draft.get("content", {}).get("tools", []):
+            p = tool_icons.local_path(self.tool_media_dir(), t.get("icon", ""))
+            if p and p.exists():
+                out.append((p.name, p.read_bytes()))
+        return out
+
+    # ---------------------------------------------------------------- categories
+    def _after_layout_change(self):
+        lay = self.draft["layout"]
+        categories.normalize(lay, set(lay["sectionOrder"]) | set(lay["hiddenSections"]))
+        self.mark_dirty()
+        self.rebuild_sidebar()
+        self._categories_tab(self.tabs["Categories"])
+
+    def cat_add(self, label: str | None = None):
+        if label is None:
+            label = simpledialog.askstring(APP, "Name of the new category", parent=self)
+        if label and label.strip():
+            categories.add_category(self.draft["layout"], label.strip())
+            self._after_layout_change()
+
+    def cat_rename(self, cid: str, label: str):
+        if label.strip():
+            categories.rename_category(self.draft["layout"], cid, label)
+            self._after_layout_change()
+
+    def cat_delete(self, cid: str, confirm: bool = True):
+        lay = self.draft["layout"]
+        cat = next(x for x in lay["categories"] if x["id"] == cid)
+        if len(lay["categories"]) <= 1:
+            return self.flash("Keep at least one category.", "info")
+        first = next(x for x in lay["categories"] if x["id"] != cid)
+        if confirm and not messagebox.askyesno(APP, f"Delete the “{cat['label']}” category?\n\n"
+                                                    f"Its sections move to “{first['label']}”."):
+            return
+        categories.delete_category(lay, cid)
+        self._after_layout_change()
+
+    def cat_move(self, cid: str, delta: int):
+        categories.move_category(self.draft["layout"], cid, delta)
+        self._after_layout_change()
+
+    def cat_move_section(self, sid: str, to_cid: str, index: int | None = None):
+        categories.move_section(self.draft["layout"], sid, to_cid, index)
+        self._after_layout_change()
+
+    def cat_section_step(self, sid: str, delta: int):
+        lay = self.draft["layout"]
+        cid = categories.category_of(lay, sid)
+        secs = next(x for x in lay["categories"] if x["id"] == cid)["sections"]
+        i = secs.index(sid)
+        if 0 <= i + delta < len(secs):
+            categories.move_section(lay, sid, cid, i + delta)
+            self._after_layout_change()
+
+    def cat_toggle_hidden(self, sid: str, hidden: bool):
+        hs = self.draft["layout"]["hiddenSections"]
+        if hidden and sid not in hs:
+            hs.append(sid)
+        elif not hidden and sid in hs:
+            hs.remove(sid)
+        self._after_layout_change()
+
+    def _categories_tab(self, f):
+        for w in f.winfo_children():
+            w.destroy()
+        lay = self.draft["layout"]
+        ttk.Label(f, text="Categories group your sections in the site's menu and in this sidebar. "
+                          "Each category shows only its own sections on the page.",
+                  style="Muted.TLabel", wraplength=760).pack(anchor="w", pady=(0, 10))
+        canvas = tk.Canvas(f, bg=BG, highlightthickness=0)
+        bar = ttk.Scrollbar(f, orient="vertical", command=canvas.yview)
+        inner = ttk.Frame(canvas)
+        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=inner, anchor="nw")
+        canvas.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        wheel = lambda e: canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
+        canvas.bind("<Enter>", lambda e: canvas.bind_all("<MouseWheel>", wheel))
+        canvas.bind("<Leave>", lambda e: canvas.unbind_all("<MouseWheel>"))
+        cats = lay["categories"]
+        for ci, cat in enumerate(cats):
+            card = ttk.Frame(inner, style="Panel.TFrame", padding=14)
+            card.pack(fill="x", pady=(0, 10), padx=(0, 8))
+            head = ttk.Frame(card, style="Panel.TFrame")
+            head.pack(fill="x")
+            var = tk.StringVar(value=cat["label"])
+            e = ttk.Entry(head, textvariable=var, width=28)
+            e.pack(side="left")
+            commit = lambda _e=None, cid=cat["id"], var=var: var.get().strip() != next(
+                x for x in self.draft["layout"]["categories"] if x["id"] == cid)["label"] and self.cat_rename(cid, var.get())
+            e.bind("<Return>", commit)
+            e.bind("<FocusOut>", commit)
+            ttk.Label(head, text=f"#{cat['id']}", style="Panel.TLabel").pack(side="left", padx=10)
+            ttk.Button(head, text="Delete", command=lambda cid=cat["id"]: self.cat_delete(cid)).pack(side="right")
+            ttk.Button(head, text="↓", width=3, command=lambda cid=cat["id"]: self.cat_move(cid, 1)).pack(side="right", padx=4)
+            ttk.Button(head, text="↑", width=3, command=lambda cid=cat["id"]: self.cat_move(cid, -1)).pack(side="right")
+            if not cat["sections"]:
+                ttk.Label(card, text="No sections yet. Use “Move to…” on a section in another category.",
+                          style="Panel.TLabel").pack(anchor="w", pady=(10, 0))
+            for sid in cat["sections"]:
+                r = ttk.Frame(card, style="Panel.TFrame")
+                r.pack(fill="x", pady=(8, 0))
+                shown = tk.BooleanVar(value=sid not in lay["hiddenSections"])
+                ttk.Checkbutton(r, text=SECTION_NAMES.get(sid, sid), variable=shown, width=18,
+                                command=lambda sid=sid, v=shown: self.cat_toggle_hidden(sid, not v.get())).pack(side="left")
+                ttk.Button(r, text="↑", width=3, command=lambda sid=sid: self.cat_section_step(sid, -1)).pack(side="left", padx=4)
+                ttk.Button(r, text="↓", width=3, command=lambda sid=sid: self.cat_section_step(sid, 1)).pack(side="left")
+                mb = tk.Menubutton(r, text="Move to…", bg=FIELD, fg=TEXT, relief="flat", bd=0, padx=10, pady=4,
+                                   activebackground="#2A2638", activeforeground=TEXT)
+                m = tk.Menu(mb, tearoff=False, bg=PANEL, fg=TEXT, activebackground=PRIMARY, activeforeground="#FFFFFF")
+                for other in cats:
+                    if other["id"] != cat["id"]:
+                        m.add_command(label=other["label"], command=lambda sid=sid, cid=other["id"]: self.cat_move_section(sid, cid))
+                mb.configure(menu=m)
+                mb.pack(side="left", padx=10)
+        ttk.Button(inner, text="+ New category", style="Accent.TButton", command=self.cat_add).pack(anchor="w", pady=(4, 0))
+
+    def place_new_sections(self, target: dict, new_sections: list[str], site_default: dict | None, ask=None):
+        """Put sections the site just gained into a category you pick, shown or hidden."""
+        ask = ask or self._ask_new_section
+        lay = target["layout"]
+        categories.normalize(lay, set(lay["sectionOrder"]) | set(lay["hiddenSections"]))
+        site_lay = copy.deepcopy((site_default or {}).get("layout") or {})
+        site_cats = site_lay.get("categories") if isinstance(site_lay.get("categories"), list) else []
+        ids = [x["id"] for x in lay["categories"]]
+        for sid in new_sections:
+            default = next((sc["id"] for sc in site_cats if sid in (sc.get("sections") or [])), None)
+            default = default if default in ids else ids[0]
+            show, cid = ask(sid, lay["categories"], default)
+            categories.move_section(lay, sid, cid if cid in ids else default)
+            hs = lay["hiddenSections"]
+            if show and sid in hs:
+                hs.remove(sid)
+            elif not show and sid not in hs:
+                hs.append(sid)
+
+    def _ask_new_section(self, sid: str, cats: list[dict], default: str) -> tuple[bool, str]:
+        win = tk.Toplevel(self, bg=PANEL)
+        win.title(APP)
+        win.transient(self)
+        win.resizable(False, False)
+        tk.Label(win, text=f"Your site has a new section: {SECTION_NAMES.get(sid, sid)}", bg=PANEL, fg=TEXT,
+                 font=("Segoe UI Semibold", 12)).pack(anchor="w", padx=20, pady=(18, 10))
+        show = tk.BooleanVar(value=True)
+        ttk.Checkbutton(win, text="Show it on the page", variable=show).pack(anchor="w", padx=20)
+        row = tk.Frame(win, bg=PANEL)
+        row.pack(anchor="w", padx=20, pady=10)
+        tk.Label(row, text="Category", bg=PANEL, fg=MUTED).pack(side="left")
+        labels = [x["label"] for x in cats]
+        choice = tk.StringVar(value=next(x["label"] for x in cats if x["id"] == default))
+        ttk.Combobox(row, values=labels, textvariable=choice, state="readonly", width=24).pack(side="left", padx=10)
+        ttk.Button(win, text="OK", style="Accent.TButton", command=win.destroy).pack(anchor="e", padx=20, pady=(0, 16))
+        win.grab_set()
+        self.wait_window(win)
+        cid = next((x["id"] for x in cats if x["label"] == choice.get()), default)
+        return bool(show.get()), cid
 
     def _music_tab(self, f):
         m = self.draft["content"]["music"]
@@ -1243,6 +1716,7 @@ class Studio(tk.Tk):
         f = self.photo_file()
         if f and f.exists():
             out.append((f"media/{f.name}", f.read_bytes()))
+        out += [(f"media/tools/{name}", blob) for name, blob in self.tool_icon_files()]
         return out
 
     # ---------------------------------------------------------------- resume
@@ -1348,8 +1822,145 @@ class Studio(tk.Tk):
             self.draft = ensure_shape(data)
             self.mark_dirty()
             self.build_tabs()
-            self.nb.select(self.tabs["Advanced"])
+            self.show_tab("Advanced")
         ttk.Button(bar, text="Apply JSON", command=apply).pack(side="left")
+        inst = paths.install_dir()
+        if inst and updater.can_roll_back(inst):
+            ttk.Button(bar, text="Roll back to the previous version", command=self.roll_back_studio).pack(side="right")
+
+    # ---------------------------------------------------------------- updates
+    def _after_update_start(self):
+        """Tidy up after an update, and say so if the last one didn't install."""
+        inst = paths.install_dir()
+        if inst:
+            updater.cleanup(inst)
+        if os.environ.pop("DRAYSPO_UPDATE_FAILED", None):
+            self.add_error("Updating Studio", f"The update couldn't be installed. Studio is still on v{STUDIO_VERSION}.")
+
+    def _release_session(self):
+        return self.gh.s if self.gh is not None else requests.Session()
+
+    def check_updates(self, manual: bool = False):
+        """Look for a newer Studio on GitHub Releases. Safe to call from the UI thread."""
+        s = self.settings
+        tid = self.task_start("Checking for Studio updates") if manual else None
+
+        def work():
+            try:
+                found = updater.find_update(updater.fetch_releases(self._release_session(), s["owner"], s["repo"]),
+                                            STUDIO_VERSION)
+            except Exception as e:
+                if tid:
+                    self.task_fail(tid, "Checking for Studio updates", e)
+                else:
+                    self.log(f"Couldn't check for Studio updates: {e}")
+                return
+            self.ui(lambda: self._show_update(found, manual, tid))
+        threading.Thread(target=work, daemon=True).start()
+
+    def periodic_update_check(self):
+        self.check_updates()
+        self.after(6 * 3600 * 1000, self.periodic_update_check)
+
+    def _show_update(self, found, manual: bool, tid):
+        self.available_update = found
+        if not found:
+            self.bottom_update_lbl.configure(text="Studio is up to date.")
+            self.update_card.hide()
+            if tid:
+                self.task_done(tid, f"Studio is up to date (v{STUDIO_VERSION})")
+            return
+        self.bottom_update_lbl.configure(text=f"Version {found.version} is available.")
+        self.update_card.show_available(found.version, self.open_update_dialog, self.open_update_dialog)
+        if tid:
+            self.task_done(tid, f"v{found.version} is available")
+        if manual or found.version != self._dismissed_update:
+            self.open_update_dialog()
+
+    def open_update_dialog(self):
+        if not self.available_update:
+            return
+        if self.update_dialog is not None and self.update_dialog.winfo_exists():
+            self.update_dialog.lift()
+            return
+
+        def later():
+            self._dismissed_update = self.available_update.version if self.available_update else None
+            self.update_dialog = None
+        self.update_dialog = update_ui.UpdateDialog(self, STUDIO_VERSION, self.available_update,
+                                                    on_update=self.start_update, on_later=later)
+
+    def start_update(self):
+        up, dlg = self.available_update, self.update_dialog
+        if not up or dlg is None:
+            return
+        if not paths.FROZEN:
+            dlg.info("You're running Studio from source. Use git pull in the Drayspo folder to update.")
+            return
+        if self.busy:
+            dlg.info("Studio is still working on something (see Activity). Try again when it's done.")
+            return
+        inst = paths.install_dir()
+        dlg.busy(True)
+
+        def progress(pct: int, text: str):
+            def show():
+                if dlg.winfo_exists():
+                    dlg.set_progress(pct, text)
+                self.update_card.show_progress(pct)
+            self.ui(show)
+
+        progress(2, "Saving your draft…")
+        save_json(DRAFT_FILE, self.draft)
+        self.preview.stop()
+        np_was_on = self.np_on
+        self.np_on = False
+
+        def work():
+            session = requests.Session()
+            try:
+                if np_was_on and self.gh:
+                    self._np_push({"isPlaying": False})
+                zip_path = inst / "_update" / updater.asset_name(up.version)
+
+                def dl(done, total):
+                    pct = int(done * 100 / total) if total else 0
+                    progress(5 + int(pct * 0.8), f"Downloading… {pct}%")
+                updater.download(session, up.zip_url, zip_path, dl)
+                progress(90, "Checking the download…")
+                sha = session.get(up.sha_url, timeout=30)
+                sha.raise_for_status()
+                updater.verify(zip_path, sha.text)
+                progress(95, "Unpacking…")
+                new_dir = updater.unpack(zip_path, inst / "_update" / up.version)
+                progress(100, "Installing… Studio opens again in a few seconds.")
+
+                def finish():
+                    updater.start_finish(new_dir, inst)
+                    self.on_close()
+                self.ui(lambda: self.after(1200, finish))
+            except Exception as e:
+                def failed(e=e):
+                    if dlg.winfo_exists():
+                        dlg.fail(f"{e}")
+                    self.update_card.show_available(up.version, self.open_update_dialog, self.open_update_dialog)
+                    self.add_error("Updating Studio", e)
+                self.ui(failed)
+        threading.Thread(target=work, daemon=True).start()
+
+    def roll_back_studio(self):
+        inst = paths.install_dir()
+        if not inst or not updater.can_roll_back(inst):
+            return
+        if not messagebox.askyesno(APP, "Go back to the previous version of Studio?\n\nStudio closes and reopens."):
+            return
+        try:
+            staged = updater.prepare_roll_back(inst)
+        except updater.UpdateError as e:
+            return self.add_error("Rolling back Studio", e)
+        save_json(DRAFT_FILE, self.draft)
+        updater.start_finish(staged, inst)
+        self.on_close()
 
     # ---------------------------------------------------------------- state
     def ui(self, fn):
@@ -1422,6 +2033,116 @@ class Studio(tk.Tk):
         threading.Thread(target=worker, daemon=True).start()
 
     # ---------------------------------------------------------------- connect & sync
+    # ---------------------------------------------------------------- start-up
+    def _splash_step(self, n: int):
+        sp = self.splash
+        try:
+            if sp is not None and (not hasattr(sp, "winfo_exists") or sp.winfo_exists()):
+                sp.step(n, len(STARTUP_STEPS), STARTUP_STEPS[n - 1])
+        except tk.TclError:
+            pass
+
+    def startup(self, timeout: float = 8.0):
+        """Load behind the splash: draft, GitHub, latest content, updates, then the editor.
+        GitHub gets `timeout` seconds in total; after that Studio opens offline and keeps trying."""
+        s = self.settings
+        self._splash_step(1)
+        token = keyring.get_password(KEYRING_SERVICE, f"{s['owner']}/{s['repo']}")
+        if not token:
+            self._finish_startup()
+            self.after(300, self.connect)  # first run: ask for the token in the main window
+            self.after(2000, self.periodic_update_check)
+            return
+        results: dict = {}
+
+        def work():
+            try:
+                gh = GitHub(token.strip(), s["owner"], s["repo"])
+                self.ui(lambda: self._splash_step(2))
+                results["gh"] = (gh, gh.verify_owner())
+                self.ui(lambda: self._splash_step(3))
+                results["remote"] = self._fetch_remote(gh)
+                self.ui(lambda: self._splash_step(4))
+                session = getattr(gh, "s", None) or requests.Session()
+                results["update"] = updater.find_update(updater.fetch_releases(session, s["owner"], s["repo"]),
+                                                        STUDIO_VERSION)
+            except Exception as e:
+                results["error"] = e
+            self.ui(lambda: self._startup_results(results))
+        threading.Thread(target=work, daemon=True).start()
+        self.after(int(timeout * 1000), self._startup_deadline)
+
+    def _startup_results(self, results: dict):
+        s = self.settings
+        if "gh" in results:
+            gh, login = results["gh"]
+            self.gh = gh
+            self.conn_lbl.configure(text=f"Connected as {login} to {s['owner']}/{s['repo']}")
+            if self.offline:
+                self.offline = False
+                self.flash("✓  Connected to GitHub.")
+        if "remote" in results:
+            # After the window is visible: applying it can ask about sections the site just gained.
+            self._finish_startup(then=lambda: self._apply_remote(results["remote"], force=False,
+                                                                 local_changes=self._has_local_changes()))
+        err = results.get("error")
+        if err is not None:
+            if isinstance(err, GitHubError) and "gh" not in results:
+                try:
+                    keyring.delete_password(KEYRING_SERVICE, f"{s['owner']}/{s['repo']}")
+                except Exception:
+                    pass
+            self.add_error("Starting up", err)
+        if "update" in results:
+            found = results["update"]
+            self._finish_startup(then=lambda: self._show_update(found, manual=False, tid=None))
+        else:
+            self._finish_startup()
+        self.after(6 * 3600 * 1000, self.periodic_update_check)
+
+    def _startup_deadline(self):
+        if self._finishing or self.revealed:
+            return
+        self.offline = True
+        self.conn_lbl.configure(text="Offline. Still trying GitHub…")
+        self._finish_startup(then=lambda: self.flash("You're offline. Studio will keep trying GitHub in the background.", "info"))
+
+    def _finish_startup(self, then=None):
+        if then is not None:
+            if self.revealed:
+                then()
+            else:
+                self._after_reveal.append(then)
+        if self._finishing or self.revealed:
+            return
+        self._finishing = True
+        self._splash_step(5)
+        self.build_tabs()
+
+        def reveal():
+            self.revealed = True
+            self.splash = None
+            self.deiconify()
+            self._fade_in(0.0)
+            for fn in self._after_reveal:
+                fn()
+            self._after_reveal = []
+        if self.splash is not None:
+            self.splash.finish(reveal)
+        else:
+            reveal()
+
+    def _fade_in(self, alpha: float):
+        try:
+            self.attributes("-alpha", min(1.0, alpha))
+        except tk.TclError:
+            return
+        if alpha < 1.0:
+            self.after(20, lambda: self._fade_in(round(alpha + 0.1, 2)))
+
+    def _has_local_changes(self) -> bool:
+        return fingerprint(self.draft) != self.sync.get("remote_draft_fp") and DRAFT_FILE.exists()
+
     def connect(self):
         s = self.settings
         token = keyring.get_password(KEYRING_SERVICE, f"{s['owner']}/{s['repo']}")
@@ -1459,9 +2180,9 @@ class Studio(tk.Tk):
                 pass
         self.run_bg("Connecting to GitHub", fail_wrap, ok)
 
-    def _fetch_remote(self):
+    def _fetch_remote(self, gh=None):
         """Read draft and live from the content branch, creating it on first run."""
-        gh, s = self.gh, self.settings
+        gh, s = gh or self.gh, self.settings
         if not gh.branch_exists(s["content_branch"]):
             seed, _ = gh.get_json(s["site_branch"], "src/config/default.json")
             if seed is None:
@@ -1487,56 +2208,63 @@ class Studio(tk.Tk):
             blob, _ = gh.get_bytes(s["content_branch"], f"content/{m.group(1)}")
             if blob:
                 photo = (m.group(1), blob)
-        return draft, dsha, live, lsha, site_default, (resume, source), photo
+        icons = []
+        for t in ((draft or {}).get("content", {}).get("tools") or []):
+            p = tool_icons.local_path(self.tool_media_dir(), t.get("icon", ""))
+            if p and not p.exists():
+                blob, _ = gh.get_bytes(s["content_branch"], f"content/media/tools/{p.name}")
+                if blob:
+                    icons.append((p, blob))
+        return draft, dsha, live, lsha, site_default, (resume, source), photo, icons
 
     def pull(self, force: bool):
         if not self.gh:
             return messagebox.showinfo(APP, "Connect to GitHub first.")
-        local_changes = fingerprint(self.draft) != self.sync.get("remote_draft_fp") and DRAFT_FILE.exists()
+        local_changes = self._has_local_changes()
+        self.run_bg("Checking GitHub for the latest content", self._fetch_remote,
+                    lambda res: self._apply_remote(res, force, local_changes), ok="Up to date with GitHub", quiet=not force)
 
-        def done(res):
-            draft, dsha, live, lsha, site_default, (resume, source), photo = res
-            if photo:
-                PHOTO_DIR.mkdir(parents=True, exist_ok=True)
-                (PHOTO_DIR / photo[0]).write_bytes(photo[1])
-            self.sync.update({"draft_sha": dsha, "live_sha": lsha,
-                               "remote_draft_fp": fingerprint(ensure_shape(copy.deepcopy(draft))) if draft else None,
-                               "live_fp": fingerprint(ensure_shape(copy.deepcopy(live))) if live else None})
-            self.save_state()
-            if draft is None:
-                return
-            if site_default:
-                if local_changes and not force:
-                    added = merge_missing(self.draft, site_default)
-                else:
-                    added = merge_missing(draft, site_default)
-                if added:
-                    self.log("New from the site's code: " + ", ".join(added))
-                    target = self.draft if (local_changes and not force) else draft
-                    new_sections = [a.split(" ", 1)[1] for a in added if a.startswith("section ")]
-                    if new_sections:
-                        names = ", ".join(SECTION_LABELS.get(x, x) for x in new_sections)
-                        if messagebox.askyesno(APP, f"Your site has new sections: {names}.\n\nShow them on the page? "
-                                                    "(You can change this any time in the Sections tab.)"):
-                            hidden = target["layout"]["hiddenSections"]
-                            target["layout"]["hiddenSections"] = [x for x in hidden if x not in new_sections]
-                    if local_changes and not force:
-                        self.mark_dirty()
-                        self.build_tabs()
+    def _apply_remote(self, res, force: bool, local_changes: bool):
+        draft, dsha, live, lsha, site_default, (resume, source), photo, icons = res
+        for path, blob in icons:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(blob)
+        if photo:
+            PHOTO_DIR.mkdir(parents=True, exist_ok=True)
+            (PHOTO_DIR / photo[0]).write_bytes(photo[1])
+        self.sync.update({"draft_sha": dsha, "live_sha": lsha,
+                           "remote_draft_fp": fingerprint(ensure_shape(copy.deepcopy(draft))) if draft else None,
+                           "live_fp": fingerprint(ensure_shape(copy.deepcopy(live))) if live else None})
+        self.save_state()
+        if draft is None:
+            return
+        if site_default:
             if local_changes and not force:
-                if resume and not RESUME_DRAFT.exists():
-                    self.adopt_resume(resume, source)
-                self.log("You have local changes, so the GitHub draft wasn't loaded. Use Pull latest to replace them.")
-                return
-            if local_changes and force and not messagebox.askyesno(APP, "Replace your local changes with the draft on GitHub?"):
-                return
-            self.draft = ensure_shape(draft)
-            save_json(DRAFT_FILE, self.draft)
-            if resume:
-                self.adopt_resume(resume, source)  # the site's original is cleaned on first run
-            self.build_tabs()
-            self.log("Loaded the latest draft from GitHub.")
-        self.run_bg("Checking GitHub for the latest content", self._fetch_remote, done, ok="Up to date with GitHub", quiet=not force)
+                added = merge_missing(self.draft, site_default)
+            else:
+                added = merge_missing(draft, site_default)
+            if added:
+                self.log("New from the site's code: " + ", ".join(added))
+                target = self.draft if (local_changes and not force) else draft
+                new_sections = [a.split(" ", 1)[1] for a in added if a.startswith("section ")]
+                if new_sections:
+                    self.place_new_sections(target, new_sections, site_default)
+                if local_changes and not force:
+                    self.mark_dirty()
+                    self.build_tabs()
+        if local_changes and not force:
+            if resume and not RESUME_DRAFT.exists():
+                self.adopt_resume(resume, source)
+            self.log("You have local changes, so the GitHub draft wasn't loaded. Use Pull latest to replace them.")
+            return
+        if local_changes and force and not messagebox.askyesno(APP, "Replace your local changes with the draft on GitHub?"):
+            return
+        self.draft = ensure_shape(draft)
+        save_json(DRAFT_FILE, self.draft)
+        if resume:
+            self.adopt_resume(resume, source)  # the site's original is cleaned on first run
+        self.build_tabs()
+        self.log("Loaded the latest draft from GitHub.")
 
     def periodic_sync(self):
         """Every 2 minutes, pick up edits made elsewhere (only when you have none here)."""
@@ -1550,8 +2278,11 @@ class Studio(tk.Tk):
         s, data = self.settings, copy.deepcopy(self.draft)
         f = self.photo_file()
         photo = (f.name, f.read_bytes()) if f and f.exists() else None
+        icons = self.tool_icon_files()
 
         def go():
+            for name, blob in icons:
+                self.gh.put_bytes(s["content_branch"], f"content/media/tools/{name}", blob, "Update tool icon from Studio")
             if RESUME_DRAFT.exists():
                 self.gh.put_bytes(s["content_branch"], RESUME_DRAFT_PATH, RESUME_DRAFT.read_bytes(), "Update draft resume from Studio")
             if photo:
@@ -1589,10 +2320,39 @@ class Studio(tk.Tk):
         self.run_bg("Preparing draft preview", go, done, ok=lambda url: f"Preview ready at {url}")
 
     def publish(self):
+        """Suggest the next site version, let you confirm it, then publish."""
         if not self.gh:
             return messagebox.showinfo(APP, "Connect to GitHub first.")
-        if not messagebox.askyesno(APP, "Publish your draft to drayspo.com?\n\nThis saves the draft, marks it live and starts the publish workflow."):
-            return
+        self.run_bg("Checking the last release", self._suggest_version, self._open_publish_dialog, quiet=True)
+
+    def _suggest_version(self) -> tuple[str | None, str, str]:
+        s = self.settings
+        try:
+            last = versioning.latest(self.gh.list_tags("site-v"), "site-v")
+            files = self.gh.compare_files(f"site-v{last}", s["site_branch"]) if last else []
+            ver, reason = versioning.suggest_site_version(last, files)
+        except Exception as e:
+            self.log(f"Couldn't check the last release: {e}")
+            last = (self.draft.get("release") or {}).get("version")
+            try:
+                ver = versioning.bump(last, "patch") if last else "1.0.0"
+            except ValueError:
+                last, ver = None, "1.0.0"
+            reason = "Couldn't check GitHub, so this is a patch bump"
+        return last, ver, reason
+
+    def _open_publish_dialog(self, res):
+        last, ver, reason = res
+        if self.publish_dialog is not None and self.publish_dialog.winfo_exists():
+            self.publish_dialog.destroy()
+        self.publish_dialog = PublishDialog(self, ver, reason, last, on_publish=self._publish_version)
+
+    def _publish_version(self, version: str, notes: str):
+        release = {"version": version, "date": dt.date.today().isoformat()}
+        if notes.strip():
+            release["notes"] = notes.strip()
+        self.draft["release"] = release
+        self.mark_dirty()
         s, data = self.settings, copy.deepcopy(self.draft)
         assets = self.site_assets()
 
@@ -1606,6 +2366,9 @@ class Studio(tk.Tk):
                 for path in ("public/resume.pdf", "tools/upstream-sync/overlay/public/resume.pdf"):
                     self.gh.put_bytes(s["site_branch"], path, pdf, "Update resume (published from Studio)")
             for rel, blob in assets:
+                if rel.startswith("media/tools/"):
+                    self.gh.put_bytes(s["content_branch"], f"content/{rel}", blob, "Publish tool icon from Studio")
+                    continue
                 if not rel.startswith("media/"):
                     continue
                 self.gh.put_bytes(s["content_branch"], f"content/{rel.split('/')[-1]}", blob, "Update draft photo from Studio")
@@ -1623,14 +2386,15 @@ class Studio(tk.Tk):
             fp = fingerprint(data)
             self.sync.update({"draft_sha": res[0], "live_sha": res[1], "remote_draft_fp": fp, "live_fp": fp})
             self.save_state()
-            self.log("Publish started. It usually takes 1–2 minutes.")
-            self.watch_publish()
-        self.run_bg("Publishing", go, done, ok="Content saved and published. drayspo.com is rebuilding…", quiet=True)
+            self.log(f"Publishing v{version}. It usually takes 1–2 minutes.")
+            self.watch_publish(version)
+        self.run_bg(f"Publishing v{version}", go, done, ok="Content saved and published. drayspo.com is rebuilding…", quiet=True)
 
-    def watch_publish(self):
-        """Follow the build this publish started until drayspo.com is updated (or it fails)."""
-        self.watch_run(self.settings["publish_workflow"], "Building drayspo.com",
-                       ok="drayspo.com is updated", banner="✓  Published. drayspo.com is updated.")
+    def watch_publish(self, version: str):
+        """Follow the build this publish started until drayspo.com is updated and released (or it fails)."""
+        self.watch_run(self.settings["publish_workflow"], f"Building drayspo.com v{version}",
+                       ok=f"Released v{version} · drayspo.com is updated",
+                       banner=f"✓  Published v{version}. drayspo.com is updated.")
 
     def sync_from_lovable(self):
         """Run 'Sync from upstream': bring the dev environment's latest code into main (content and the live site don't change)."""
@@ -1666,7 +2430,7 @@ class Studio(tk.Tk):
 
         def follow():
             for i in range(48):  # up to ~12 minutes
-                time.sleep(8 if i == 0 else 15)
+                time.sleep(self.watch_delays[0] if i == 0 else self.watch_delays[1])
                 run = self.gh.latest_run(workflow)
                 created = run.get("created_at") if run else None
                 if not run or (created and dt.datetime.fromisoformat(created.replace("Z", "+00:00")) < since):
@@ -1776,10 +2540,51 @@ class Studio(tk.Tk):
         self.destroy()
 
 
-def main():
+def self_test() -> int:
+    """Open Studio hidden with a throwaway data folder, build every tab and the splash, then close.
+    Used by the release build to prove the exe starts."""
+    import tempfile
+    import traceback
+    os.environ["DRAYSPO_STUDIO_HOME"] = tempfile.mkdtemp(prefix="drayspo-selftest-")
+    try:
+        app = Studio(start_connect=False)
+        app.withdraw()
+        sp = Splash(app, STUDIO_VERSION, paths.resource("assets", "splash"))
+        if not sp.frames:
+            raise RuntimeError("The splash frames are missing from the build.")
+        sp.step(1, len(STARTUP_STEPS), "Self-test")
+        app.update()
+        sp.destroy()
+        app.build_tabs()
+        for name in TAB_NAMES:
+            app.show_tab(name)
+        app.update()
+        app.destroy()
+        return 0
+    except Exception:
+        text = traceback.format_exc()
+        try:
+            (Path(tempfile.gettempdir()) / "drayspo-selftest-error.log").write_text(text, encoding="utf-8")
+            if sys.stderr:
+                sys.stderr.write(text)
+        except Exception:
+            pass
+        return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--finish-update" in argv:
+        install = Path(argv[argv.index("--finish-update") + 1])
+        pid = int(argv[argv.index("--wait-pid") + 1]) if "--wait-pid" in argv else None
+        updater.finish_update(Path(sys.executable).resolve().parent, install, pid, updater.launch_exe)
+        return 0
+    if "--self-test" in argv:
+        return self_test()
     if sys.version_info < (3, 10):
         print("Drayspo Studio needs Python 3.10 or newer.")
-        sys.exit(1)
+        return 1
+    paths.extend_path()
     if os.name == "nt":
         # Its own taskbar identity, so Windows shows Studio's icon instead of Python's.
         try:
@@ -1802,7 +2607,8 @@ def main():
         except Exception:
             pass
         raise
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
