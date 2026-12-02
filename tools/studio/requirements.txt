@@ -6,3 +6,5 @@ winrt-runtime>=2.0; sys_platform == "win32"
 winrt-Windows.Foundation>=2.0; sys_platform == "win32"
 winrt-Windows.Foundation.Collections>=2.0; sys_platform == "win32"
 winrt-Windows.Media.Control>=2.0; sys_platform == "win32"
+# Reads "now playing" from iTunes for Windows (its COM interface)
+pywin32>=306; sys_platform == "win32"

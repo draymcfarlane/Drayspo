@@ -64,7 +64,10 @@ DEFAULT_SETTINGS = {
     "content_branch": "content",
     "now_playing_branch": "now-playing",
     "publish_workflow": "publish.yml",
+    "sync_workflow": "sync-upstream.yml",
+    "live_url": "https://drayspo.com/",
     "preview_port": 4321,
+    "browser_music": True,   # also pick up Apple Music playing in a browser (music.apple.com)
 }
 
 SECTION_LABELS = {
@@ -287,7 +290,16 @@ class NowPlayingReader:
     def __init__(self):
         self.system = platform.system()
         self._mc = None
+        self.seen_apps: list[str] = []
+        self.allow_browser = True
+        self._com = None
+        self._com_ready = threading.local()
         if self.system == "Windows":
+            try:  # iTunes for Windows doesn't report to Windows' media controls, so it's read through its own COM interface
+                import pythoncom, win32com.client  # noqa: F401  (pywin32)
+                self._com = (pythoncom, win32com.client)
+            except ImportError:
+                pass
             for mod in ("winrt.windows.media.control", "winsdk.windows.media.control"):
                 try:
                     self._mc = __import__(mod, fromlist=["GlobalSystemMediaTransportControlsSessionManager"])
@@ -297,20 +309,55 @@ class NowPlayingReader:
 
     @property
     def supported(self) -> bool:
-        return self.system == "Darwin" or self._mc is not None
+        return self.system == "Darwin" or self._mc is not None or self._com is not None
 
     def why_unsupported(self) -> str:
         if self.system == "Windows":
             return "Install the Windows media package: pip install -r requirements.txt"
-        return "Now playing works on Windows (Apple Music app) and macOS (Music app)."
+        return "Now playing works on Windows (Apple Music app, iTunes or music.apple.com) and macOS (Music app)."
 
     def read(self):
         """Returns {'isPlaying', 'title', 'artist', 'album'} or None if nothing is open."""
         if self.system == "Darwin":
             return self._read_mac()
-        if self._mc is not None:
-            return asyncio.run(self._read_windows())
-        return None
+        if self.system != "Windows":
+            return None
+        found = asyncio.run(self._read_windows()) if self._mc is not None else []
+        self.itunes_error = ""
+        try:
+            it = self._read_itunes()
+        except Exception as e:  # iTunes busy (a dialog open, still starting): try again next time
+            self.itunes_error, it = str(e), None
+        if it:
+            found.insert(len([f for f in found if f["source"] == "app"]), it)
+            if "iTunes" not in self.seen_apps:
+                self.seen_apps = sorted(self.seen_apps + ["iTunes"])
+        # Whatever is actually playing wins (apps before browsers); otherwise the first paused one.
+        return next((f for f in found if f["isPlaying"]), found[0] if found else None)
+
+    def _itunes_running(self) -> bool:
+        """Asking COM for iTunes would launch it, so only connect when it's already open."""
+        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq iTunes.exe", "/NH"], capture_output=True, text=True,
+                             timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        return "itunes.exe" in out.lower()
+
+    def _read_itunes(self):
+        if self._com is None or not self._itunes_running():
+            return None
+        pythoncom, client = self._com
+        if not getattr(self._com_ready, "done", False):
+            pythoncom.CoInitialize()  # once per thread that talks to iTunes
+            self._com_ready.done = True
+        app = client.Dispatch("iTunes.Application")
+        try:
+            track = app.CurrentTrack
+            if track is None:
+                return None
+            # PlayerState: 0 stopped, 1 playing, 2 fast-forward, 3 rewind
+            return {"isPlaying": int(app.PlayerState) in (1, 2, 3), "title": track.Name or "", "artist": track.Artist or "",
+                    "album": track.Album or "", "source": "app", "app": "iTunes"}
+        finally:
+            del app  # let go straight away, so quitting iTunes never warns that a script is using it
 
     def _read_mac(self):
         script = ('if application "Music" is running then\n'
@@ -326,35 +373,71 @@ class NowPlayingReader:
 
     async def _read_windows(self):
         mgr = await self._mc.GlobalSystemMediaTransportControlsSessionManager.request_async()
-        sessions = [s for s in mgr.get_sessions() if any(k in (s.source_app_user_model_id or "").lower() for k in ("applemusic", "itunes"))]
-        if not sessions:
-            return None
-        s = sessions[0]
-        props = await s.try_get_media_properties_async()
-        playing = int(s.get_playback_info().playback_status) == 4  # 4 = Playing
-        return {"isPlaying": playing, "title": props.title or "", "artist": props.artist or "", "album": props.album_title or ""}
+        every = list(mgr.get_sessions())
+        # Remember which other apps are playing media, so Studio can say what it sees.
+        self.seen_apps = sorted({friendly_app(x.source_app_user_model_id or "") for x in every})
+        app_ids = lambda x: (x.source_app_user_model_id or "").lower()
+        apps = [x for x in every if any(k in app_ids(x) for k in ("applemusic", "itunes"))]
+        browsers = [x for x in every if any(k in app_ids(x) for k in BROWSERS)] if self.allow_browser else []
+        result = []
+        for group, source in ((apps, "app"), (browsers, "browser")):
+            found = []
+            for x in group:
+                props = await x.try_get_media_properties_async()
+                playing = int(x.get_playback_info().playback_status) == 4  # 4 = Playing
+                found.append({"isPlaying": playing, "title": props.title or "", "artist": props.artist or "",
+                              "album": props.album_title or "", "source": source,
+                              "app": friendly_app(x.source_app_user_model_id or "")})
+            if source == "browser":
+                # Music sites (like music.apple.com) report an album; videos and most other tabs don't.
+                found = [f for f in found if f["album"] and f["artist"] and f["title"]]
+            result += found
+        return result
+
+
+BROWSERS = ("brave", "chrome", "msedge", "firefox", "opera", "vivaldi")
+
+
+def friendly_app(app_id: str) -> str:
+    """'AppleInc.AppleMusicWin_nzyj5cx40ttqa!App' -> 'Apple Music', 'Brave.exe' -> 'Brave'."""
+    low = app_id.lower()
+    for key, name in (("applemusic", "Apple Music"), ("itunes", "iTunes"), ("spotify", "Spotify"), ("brave", "Brave"),
+                      ("chrome", "Chrome"), ("msedge", "Edge"), ("firefox", "Firefox"), ("vlc", "VLC")):
+        if key in low:
+            return name
+    return re.sub(r"[_!].*$", "", app_id.split("\\")[-1]).removesuffix(".exe") or "another app"
 
 
 _art_cache: dict[str, tuple[str, str]] = {}
 
 
-def lookup_track(title: str, artist: str) -> tuple[str, str]:
-    """Album art and Apple Music link from Apple's public search API (no login)."""
-    key = f"{artist}|{title}".lower()
+def _norm(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", text.lower())
+
+
+def lookup_track(title: str, artist: str, strict: bool = False) -> tuple[str, str]:
+    """Album art and Apple Music link from Apple's public search API (no login).
+    strict: only use a result whose artist matches (for music playing in a browser), so a
+    look-alike song never supplies the wrong artwork. No match means no artwork, not no sync."""
+    key = f"{artist}|{title}|{strict}".lower()
     if key in _art_cache:
         return _art_cache[key]
-    art, url = "", ""
+    result: tuple[str, str] = ("", "")
     try:
         r = requests.get("https://itunes.apple.com/search",
-                         params={"term": f"{artist} {title}", "entity": "song", "limit": 1}, timeout=10)
-        hit = (r.json().get("results") or [None])[0]
-        if hit:
-            art = (hit.get("artworkUrl100") or "").replace("100x100bb", "600x600bb")
-            url = hit.get("trackViewUrl") or ""
+                         params={"term": f"{artist} {title}", "entity": "song", "limit": 5}, timeout=10)
+        hits = r.json().get("results") or []
+        want = _norm(artist)
+        for hit in hits:
+            got = _norm(hit.get("artistName", ""))
+            if strict and not (want and got and (want in got or got in want)):
+                continue
+            result = ((hit.get("artworkUrl100") or "").replace("100x100bb", "600x600bb"), hit.get("trackViewUrl") or "")
+            break
     except (requests.RequestException, ValueError):
-        pass
-    _art_cache[key] = (art, url)
-    return art, url
+        return result  # don't cache a network failure; try again for the next song
+    _art_cache[key] = result
+    return result
 
 
 # --------------------------------------------------------------------------- local preview
@@ -594,8 +677,22 @@ class ListEditor(ttk.Frame):
         return w.get().strip()
 
     def _changed(self):
-        if self.loading or self.index is None:
+        if self.loading:
             return
+        if self.index is None:
+            # Typing into an empty list starts a new item, so nothing typed is ever lost.
+            if not any(self.get_value(k) for k in self.widgets):
+                return
+            new = self.new_item()
+            self.items().insert(0, new)
+            self.index = 0
+            self.lb.insert(0, "")
+            self.loading = True
+            for key, (w, kind) in self.widgets.items():  # keep defaults (like today's date) for fields left blank
+                if not self.get_value(key) and new.get(key) not in (None, "", []) and kind not in ("multiline", "tags"):
+                    w.delete(0, "end")
+                    w.insert(0, str(new[key]))
+            self.loading = False
         item = self.items()[self.index]
         for key, (w, kind) in self.widgets.items():
             v = self.get_value(key)
@@ -644,8 +741,9 @@ class Studio(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(APP)
-        self.geometry("1180x820")
-        self.minsize(980, 640)
+        self._set_icon()
+        self.geometry("1460x860")
+        self.minsize(1220, 680)
         self.configure(bg=BG)
         HOME.mkdir(parents=True, exist_ok=True)
         self.settings = {**DEFAULT_SETTINGS, **load_json(SETTINGS_FILE, {})}
@@ -657,6 +755,10 @@ class Studio(tk.Tk):
         self.np_on = False
         self.np_last = None
         self.busy = False
+        self.tasks: list[dict] = []
+        self.errors: list[tuple[str, str, str]] = []
+        self._task_seq = 0
+        self._spin = 0
         self._ui_q: queue.Queue = queue.Queue()
         self._drain_ui()
         self._style()
@@ -666,6 +768,17 @@ class Studio(tk.Tk):
         self.after(120_000, self.periodic_sync)
 
     # ---------------------------------------------------------------- look
+    def _set_icon(self):
+        here = Path(__file__).resolve().parent
+        try:
+            if os.name == "nt" and (here / "studio.ico").exists():
+                self.iconbitmap(default=str(here / "studio.ico"))
+            elif (here / "studio.png").exists():
+                self._icon = tk.PhotoImage(file=str(here / "studio.png"))
+                self.iconphoto(True, self._icon)
+        except tk.TclError:
+            pass
+
     def _style(self):
         s = ttk.Style(self)
         s.theme_use("clam")
@@ -692,29 +805,187 @@ class Studio(tk.Tk):
     def _build(self):
         top = ttk.Frame(self, padding=(18, 14))
         top.pack(fill="x")
+        self._top = top
         ttk.Label(top, text="Drayspo Studio", style="H.TLabel").pack(side="left")
         self.conn_lbl = ttk.Label(top, text="Not connected", style="Muted.TLabel")
         self.conn_lbl.pack(side="left", padx=16)
         ttk.Button(top, text="Publish", style="Accent.TButton", command=self.publish).pack(side="right")
-        ttk.Button(top, text="Preview", command=self.open_preview).pack(side="right", padx=8)
+        ttk.Button(top, text="Preview draft", command=self.open_preview).pack(side="right", padx=8)
+        ttk.Button(top, text="View live site", command=lambda: webbrowser.open(self.settings["live_url"])).pack(side="right", padx=(8, 0))
         ttk.Button(top, text="Save draft to GitHub", command=self.push_draft).pack(side="right")
         ttk.Button(top, text="Pull latest", command=lambda: self.pull(force=True)).pack(side="right", padx=8)
+        ttk.Button(top, text="Sync from dev", command=self.sync_from_lovable).pack(side="right")
 
-        self.logbox = tk.Text(self, height=5, bg=PANEL, fg=MUTED, relief="flat", font=("Consolas", 9), padx=10, pady=6)
+        self.logbox = tk.Text(self, height=4, bg=PANEL, fg=MUTED, relief="flat", font=("Consolas", 9), padx=10, pady=6)
         self.logbox.pack(side="bottom", fill="x", padx=18, pady=(0, 14))
         bottom = ttk.Frame(self, padding=(18, 8))
         bottom.pack(side="bottom", fill="x")
         self.status = ttk.Label(bottom, text="", style="Muted.TLabel")
         self.status.pack(side="left")
 
-        self.nb = ttk.Notebook(self)
-        self.nb.pack(fill="both", expand=True, padx=18)
+        # Confirmation / failure banner, shown for a few seconds when something finishes.
+        self.banner = tk.Label(self, text="", anchor="w", padx=16, pady=8, font=("Segoe UI Semibold", 10))
+        self._banner_job = None
+
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True, padx=18)
+        self._build_activity(body)
+        self.nb = ttk.Notebook(body)
+        self.nb.pack(side="left", fill="both", expand=True)
         self.tabs = {}
         for name in ("Profile", "Hero card", "Sections", "Thoughts", "Projects", "Experience", "Skills", "Music", "Resume", "Advanced"):
             f = ttk.Frame(self.nb, padding=16)
             self.nb.add(f, text=name)
             self.tabs[name] = f
         self.build_tabs()
+
+    # ---------------------------------------------------------------- activity panel
+    def _build_activity(self, parent):
+        side = tk.Frame(parent, bg=PANEL, width=340)
+        side.pack(side="right", fill="y", padx=(14, 0))
+        side.pack_propagate(False)
+        head = tk.Frame(side, bg=PANEL)
+        head.pack(fill="x", padx=14, pady=(14, 6))
+        tk.Label(head, text="Activity", bg=PANEL, fg=TEXT, font=("Segoe UI Semibold", 12)).pack(side="left")
+        self.act_summary = tk.Label(head, text="Idle", bg=PANEL, fg=MUTED, font=("Segoe UI", 9))
+        self.act_summary.pack(side="right")
+        # Errors are pinned to the bottom so they're always visible; tasks fill the space above.
+        self.err_box = tk.Text(side, height=8, wrap="word", bg="#1C1222", fg="#FCA5A5", relief="flat",
+                               font=("Segoe UI", 9), padx=10, pady=8, state="disabled")
+        self.err_box.pack(side="bottom", fill="x", padx=14, pady=(8, 14))
+        eh = tk.Frame(side, bg=PANEL)
+        eh.pack(side="bottom", fill="x", padx=14)
+        self.err_title = tk.Label(eh, text="Errors", bg=PANEL, fg=TEXT, font=("Segoe UI Semibold", 12))
+        self.err_title.pack(side="left")
+        tk.Button(eh, text="Clear", command=self.clear_errors, bg=FIELD, fg=MUTED, relief="flat", padx=10,
+                  activebackground="#2A2638", activeforeground=TEXT, bd=0).pack(side="right")
+        tk.Frame(side, bg="#2A2638", height=1).pack(side="bottom", fill="x", padx=14, pady=8)
+        self.act_list = tk.Frame(side, bg=PANEL)
+        self.act_list.pack(fill="both", expand=True, padx=8)
+        self._render_errors()
+        self._render_tasks()
+        self.after(140, self._tick)
+
+    def task_start(self, label: str) -> int:
+        """Show a running task (spinner). Safe from any thread; returns its id."""
+        self._task_seq += 1
+        tid = self._task_seq
+
+        def add():
+            self.tasks.insert(0, {"id": tid, "label": label, "state": "running", "detail": "",
+                                  "started": time.strftime("%H:%M:%S"), "ended": ""})
+            del self.tasks[14:]
+            self._render_tasks()
+        self.ui(add)
+        return tid
+
+    def _task_set(self, tid: int, **changes):
+        def apply():
+            for t in self.tasks:
+                if t["id"] == tid:
+                    t.update(changes)
+            self._render_tasks()
+        self.ui(apply)
+
+    def task_update(self, tid: int, detail: str):
+        self._task_set(tid, detail=detail)
+
+    def task_done(self, tid: int, detail: str = "Done"):
+        self._task_set(tid, state="done", detail=detail, ended=time.strftime("%H:%M:%S"))
+
+    def task_fail(self, tid: int, label: str, err) -> None:
+        self._task_set(tid, state="failed", detail="Failed. See Errors below.", ended=time.strftime("%H:%M:%S"))
+        self.add_error(label, err)
+
+    HINTS = [
+        ("dispatches", "403", "Fix: your GitHub token needs Actions: Read and write (Settings › Developer settings › Fine-grained tokens)."),
+        ("contents", "403", "Fix: your GitHub token needs Contents: Read and write for the Drayspo repo."),
+        ("", "401", "Fix: your GitHub token has expired or was revoked. Create a new one; Studio asks for it on next start."),
+        ("Max retries", "", "Fix: Studio couldn't reach GitHub. Check your internet connection and try again."),
+        ("needs git", "", "Fix: install Git and Bun (see the README), then try Preview draft again."),
+    ]
+
+    def add_error(self, where: str, err) -> None:
+        msg = str(err)
+        for a, b, hint in self.HINTS:
+            if a.lower() in msg.lower() and b in msg:
+                msg = f"{msg}\n{hint}"
+                break
+
+        def add():
+            self.errors.insert(0, (time.strftime("%H:%M:%S"), where, msg))
+            del self.errors[30:]
+            self._render_errors()
+        self.ui(add)
+        self.log(f"Error ({where}): {err}")
+
+    def clear_errors(self):
+        self.errors.clear()
+        self._render_errors()
+
+    def _render_errors(self):
+        n = len(self.errors)
+        self.err_title.configure(text=f"Errors ({n})" if n else "Errors", fg="#FCA5A5" if n else TEXT)
+        self.err_box.configure(state="normal")
+        self.err_box.delete("1.0", "end")
+        if not n:
+            self.err_box.insert("end", "No errors.")
+            self.err_box.configure(fg=MUTED)
+        else:
+            self.err_box.configure(fg="#FCA5A5")
+            for when, where, msg in self.errors:
+                self.err_box.insert("end", f"{when}  {where}\n{msg}\n\n")
+        self.err_box.configure(state="disabled")
+
+    ICONS = {"done": ("✓", "#34D399"), "failed": ("✕", "#F87171")}
+    SPIN = "◐◓◑◒"
+
+    def _render_tasks(self):
+        for w in self.act_list.winfo_children():
+            w.destroy()
+        self._spinners = []
+        if not self.tasks:
+            tk.Label(self.act_list, text="Nothing running. Actions you take show up here.", bg=PANEL, fg=MUTED,
+                     font=("Segoe UI", 9), wraplength=300, justify="left").pack(anchor="w", padx=6, pady=4)
+        for t in self.tasks[:8]:
+            row = tk.Frame(self.act_list, bg=PANEL)
+            row.pack(fill="x", pady=3)
+            icon, color = self.ICONS.get(t["state"], (self.SPIN[self._spin % 4], ACCENT))
+            ic = tk.Label(row, text=icon, bg=PANEL, fg=color, font=("Segoe UI Symbol", 12), width=2)
+            ic.pack(side="left", anchor="n", padx=(4, 6))
+            if t["state"] == "running":
+                self._spinners.append(ic)
+            txt = tk.Frame(row, bg=PANEL)
+            txt.pack(side="left", fill="x", expand=True)
+            tk.Label(txt, text=t["label"], bg=PANEL, fg=TEXT, font=("Segoe UI", 10), anchor="w",
+                     wraplength=260, justify="left").pack(anchor="w")
+            when = t["ended"] or t["started"]
+            sub = f"{t['detail'] or ('Working…' if t['state'] == 'running' else '')}  ·  {when}"
+            tk.Label(txt, text=sub, bg=PANEL, fg=color if t["state"] != "running" else MUTED, font=("Segoe UI", 9),
+                     anchor="w", wraplength=260, justify="left").pack(anchor="w")
+        running = sum(1 for t in self.tasks if t["state"] == "running")
+        self.act_summary.configure(text=f"{running} running" if running else "Idle", fg=ACCENT if running else MUTED)
+
+    def _tick(self):
+        self._spin += 1
+        for ic in getattr(self, "_spinners", []):
+            try:
+                ic.configure(text=self.SPIN[self._spin % 4])
+            except tk.TclError:
+                pass
+        self.after(140, self._tick)
+
+    def flash(self, text: str, kind: str = "ok"):
+        """A short confirmation (✓, green) or failure (✕, red) banner under the toolbar."""
+        def show():
+            bg, fg = {"ok": ("#0F2E24", "#6EE7B7"), "error": ("#3A1420", "#FCA5A5"), "info": ("#1E1B2B", TEXT)}[kind]
+            self.banner.configure(text=text, bg=bg, fg=fg)
+            self.banner.pack_forget()
+            self.banner.pack(fill="x", padx=18, pady=(0, 10), after=self._top)
+            if self._banner_job:
+                self.after_cancel(self._banner_job)
+            self._banner_job = self.after(5000 if kind != "error" else 9000, self.banner.pack_forget)
+        self.ui(show)
 
     def build_tabs(self):
         for f in self.tabs.values():
@@ -862,10 +1133,22 @@ class Studio(tk.Tk):
         ttk.Label(p, text="Now playing", style="Panel.TLabel").grid(row=3, column=0, sticky="nw", pady=(24, 6))
         np = ttk.Frame(p, style="Panel.TFrame")
         np.grid(row=3, column=1, sticky="ew", pady=(24, 6))
-        self.np_btn = ttk.Button(np, text="Start syncing Apple Music", style="Accent.TButton", command=self.toggle_now_playing)
+        self.np_btn = ttk.Button(np, text="Stop syncing" if self.np_on else "Start syncing music", style="Accent.TButton", command=self.toggle_now_playing)
         self.np_btn.pack(anchor="w")
-        self.np_lbl = ttk.Label(np, text="Off. Visitors see “Not listening right now”.", style="Panel.TLabel")
+        s0 = self.settings
+        feed = f"https://raw.githubusercontent.com/{s0['owner']}/{s0['repo']}/{s0['now_playing_branch']}/now-playing.json"
+        ttk.Button(np, text="View live feed", command=lambda: webbrowser.open(feed)).pack(anchor="w", pady=(8, 0))
+        self.np_lbl = ttk.Label(np, text=(getattr(self, "_np_text", None) if self.np_on else None)
+                                or "Off. Visitors see “Not listening right now”.", style="Panel.TLabel", justify="left")
         self.np_lbl.pack(anchor="w", pady=(8, 0))
+        self.browser_var = tk.BooleanVar(value=bool(self.settings.get("browser_music", True)))
+        self.np_reader.allow_browser = self.browser_var.get()
+
+        def set_browser():
+            self.settings["browser_music"] = self.np_reader.allow_browser = self.browser_var.get()
+            save_json(SETTINGS_FILE, self.settings)
+        ttk.Checkbutton(np, text="Also pick up Apple Music in a browser (music.apple.com in Brave, Chrome or Edge)",
+                        variable=self.browser_var, command=set_browser).pack(anchor="w", pady=(10, 0))
         if not self.np_reader.supported:
             self.np_btn.state(["disabled"])
             self.np_lbl.configure(text=self.np_reader.why_unsupported())
@@ -950,7 +1233,7 @@ class Studio(tk.Tk):
         self.cutout_var.set(h["cutout"])
         self.mark_dirty()
         self.refresh_photo_info()
-        self.log(f"New hero photo ready ({Path(path).name}{', cutout' if h['cutout'] else ''}). Preview it, then Publish.")
+        self.log(f"New hero photo ready ({Path(path).name}{', cutout' if h['cutout'] else ''}). Check it with Preview draft, then Publish.")
 
     def site_assets(self) -> list[tuple[str, bytes]]:
         """Files the draft needs on the site: (path under public/, bytes)."""
@@ -999,7 +1282,7 @@ class Studio(tk.Tk):
         bar.pack(anchor="w")
         ttk.Button(bar, text="Choose new resume PDF…", style="Accent.TButton", command=self.choose_resume).pack(side="left")
         ttk.Button(bar, text="Open draft resume", command=self.open_resume).pack(side="left", padx=8)
-        ttk.Label(p, text="New resumes are a draft until you Publish. Preview shows the draft.",
+        ttk.Label(p, text="New resumes are a draft until you Publish. Preview draft shows it.",
                   style="Panel.TLabel").pack(anchor="w", pady=(14, 0))
         self.refresh_resume_info()
 
@@ -1036,7 +1319,7 @@ class Studio(tk.Tk):
         RESUME_DRAFT.write_bytes(data)
         self.point_link_at(data)
         self.refresh_resume_info()
-        self.log(f"New resume ready ({Path(path).name}). Preview it, then Publish.")
+        self.log(f"New resume ready ({Path(path).name}). Check it with Preview draft, then Publish.")
 
     def open_resume(self):
         if not RESUME_DRAFT.exists():
@@ -1103,14 +1386,16 @@ class Studio(tk.Tk):
     def save_state(self):
         save_json(STATE_FILE, self.sync)
 
-    def run_bg(self, label: str, fn, done=None):
-        """Run network or build work off the UI thread."""
+    def run_bg(self, label: str, fn, done=None, ok: str | None = None, quiet: bool = False):
+        """Run network or build work off the UI thread, shown in the Activity panel.
+        ok: the ✓ message when it succeeds (also flashed as a banner unless quiet)."""
         if self.busy:
-            messagebox.showinfo(APP, "Still working on the last action. Give it a moment.")
+            self.flash("Still working on the last action. It's listed under Activity.", "info")
             return
         self.busy = True
         self.configure(cursor="watch")
         self.log(label + "…")
+        tid = self.task_start(label)
 
         def worker():
             try:
@@ -1123,10 +1408,15 @@ class Studio(tk.Tk):
                 self.busy = False
                 self.configure(cursor="")
                 if err:
-                    self.log(f"Error: {err}")
-                    messagebox.showerror(APP, str(err))
-                elif done:
-                    done(result)
+                    self.task_fail(tid, label, err)
+                    self.flash(f"✕  {label} failed. Details are under Errors.", "error")
+                else:
+                    msg = ok(result) if callable(ok) else ok
+                    self.task_done(tid, msg or "Done")
+                    if msg and not quiet:
+                        self.flash(f"✓  {msg}")
+                    if done:
+                        done(result)
                 self.update_status()
             self.ui(finish)
         threading.Thread(target=worker, daemon=True).start()
@@ -1246,7 +1536,7 @@ class Studio(tk.Tk):
                 self.adopt_resume(resume, source)  # the site's original is cleaned on first run
             self.build_tabs()
             self.log("Loaded the latest draft from GitHub.")
-        self.run_bg("Checking GitHub for the latest content", self._fetch_remote, done)
+        self.run_bg("Checking GitHub for the latest content", self._fetch_remote, done, ok="Up to date with GitHub", quiet=not force)
 
     def periodic_sync(self):
         """Every 2 minutes, pick up edits made elsewhere (only when you have none here)."""
@@ -1273,7 +1563,7 @@ class Studio(tk.Tk):
             self.sync.update({"draft_sha": sha, "remote_draft_fp": fingerprint(data)})
             self.save_state()
             self.log("Draft saved to GitHub. It's not live until you Publish.")
-        self.run_bg("Saving draft to GitHub", go, done)
+        self.run_bg("Saving draft to GitHub", go, done, ok="Draft saved to GitHub. It isn't live until you Publish.")
 
     # ---------------------------------------------------------------- preview & publish
     def open_preview(self):
@@ -1295,8 +1585,8 @@ class Studio(tk.Tk):
 
         def done(url):
             webbrowser.open(url)
-            self.log(f"Preview open at {url}. Press Preview again after edits to refresh it.")
-        self.run_bg("Preparing preview", go, done)
+            self.log(f"Preview open at {url}. Press Preview draft again after edits to refresh it.")
+        self.run_bg("Preparing draft preview", go, done, ok=lambda url: f"Preview ready at {url}")
 
     def publish(self):
         if not self.gh:
@@ -1325,6 +1615,7 @@ class Studio(tk.Tk):
             dsha = self.gh.put_json(s["content_branch"], "content/draft.json", data, dsha, "Update draft from Studio")
             _, lsha = self.gh.get_json(s["content_branch"], "content/live.json")
             lsha = self.gh.put_json(s["content_branch"], "content/live.json", data, lsha, "Publish from Studio")
+            self._dispatched_at = dt.datetime.now(dt.timezone.utc)
             self.gh.dispatch(s["publish_workflow"], s["site_branch"])
             return dsha, lsha
 
@@ -1333,49 +1624,106 @@ class Studio(tk.Tk):
             self.sync.update({"draft_sha": res[0], "live_sha": res[1], "remote_draft_fp": fp, "live_fp": fp})
             self.save_state()
             self.log("Publish started. It usually takes 1–2 minutes.")
-            self.after(15_000, self.watch_publish)
-        self.run_bg("Publishing", go, done)
+            self.watch_publish()
+        self.run_bg("Publishing", go, done, ok="Content saved and published. drayspo.com is rebuilding…", quiet=True)
 
-    def watch_publish(self, tries: int = 0):
+    def watch_publish(self):
+        """Follow the build this publish started until drayspo.com is updated (or it fails)."""
+        self.watch_run(self.settings["publish_workflow"], "Building drayspo.com",
+                       ok="drayspo.com is updated", banner="✓  Published. drayspo.com is updated.")
+
+    def sync_from_lovable(self):
+        """Run 'Sync from upstream': bring the dev environment's latest code into main (content and the live site don't change)."""
+        if not self.gh:
+            return messagebox.showinfo(APP, "Connect to GitHub first.")
+        if not messagebox.askyesno(APP, "Bring the latest design and code from your dev environment into your repo?\n\n"
+                                        "This runs “Sync from upstream”. Your content and the live site don't change "
+                                        "until you use Preview draft and Publish."):
+            return
+        s = self.settings
+
         def go():
-            return self.gh.latest_run(self.settings["publish_workflow"])
+            self._dispatched_at = dt.datetime.now(dt.timezone.utc)
+            self.gh.dispatch(s["sync_workflow"], s["site_branch"])
 
-        def done(run):
-            if not run:
+        def done(_):
+            self.watch_run(s["sync_workflow"], "Syncing from dev",
+                           ok="The latest dev changes are on main",
+                           banner="✓  Synced from dev. Use Preview draft to see the changes, then Publish to put them live.",
+                           then=lambda: self.ui(lambda: self.pull(force=False)))
+        self.run_bg("Starting Sync from upstream", go, done, ok="Sync started on GitHub", quiet=True)
+
+    def watch_run(self, workflow: str, label: str, ok: str, banner: str, then=None):
+        """Follow the GitHub Actions run we just started, in the Activity panel."""
+        tid = self.task_start(label)
+        since = getattr(self, "_dispatched_at", dt.datetime.now(dt.timezone.utc)) - dt.timedelta(seconds=20)
+
+        def loop():
+            try:
+                follow()
+            except Exception as e:  # never leave a spinner running forever
+                self.task_fail(tid, label, e)
+
+        def follow():
+            for i in range(48):  # up to ~12 minutes
+                time.sleep(8 if i == 0 else 15)
+                run = self.gh.latest_run(workflow)
+                created = run.get("created_at") if run else None
+                if not run or (created and dt.datetime.fromisoformat(created.replace("Z", "+00:00")) < since):
+                    self.task_update(tid, "Waiting for GitHub to start…")
+                    continue
+                if run["status"] != "completed":
+                    self.task_update(tid, run["status"].replace("_", " ").capitalize() + "…")
+                    continue
+                if run["conclusion"] == "success":
+                    self.task_done(tid, ok)
+                    self.flash(banner)
+                    self.log(ok + ".")
+                    if then:
+                        then()
+                else:
+                    self.task_fail(tid, label, f"The {workflow} run ended with '{run['conclusion']}'. Details: {run['html_url']}")
+                    self.flash(f"✕  {label} failed. Details are under Errors.", "error")
                 return
-            if run["status"] != "completed" and tries < 20:
-                self.log(f"Publish is {run['status'].replace('_', ' ')}…")
-                self.after(15_000, lambda: self.watch_publish(tries + 1))
-            elif run["status"] == "completed":
-                ok = run["conclusion"] == "success"
-                self.log("drayspo.com is updated." if ok else f"Publish failed ({run['conclusion']}). Details: {run['html_url']}")
-                if not ok:
-                    messagebox.showerror(APP, f"The publish workflow failed.\n\n{run['html_url']}")
-        if not self.busy:
-            self.run_bg("Checking publish", go, done)
-        else:
-            self.after(5_000, lambda: self.watch_publish(tries))
+            self.task_fail(tid, label, "Timed out waiting for GitHub. Check the Actions tab.")
+        threading.Thread(target=loop, daemon=True).start()
 
     # ---------------------------------------------------------------- now playing
     def toggle_now_playing(self):
         if not self.gh:
             return messagebox.showinfo(APP, "Connect to GitHub first.")
         self.np_on = not self.np_on
-        self.np_btn.configure(text="Stop syncing" if self.np_on else "Start syncing Apple Music")
+        self.np_btn.configure(text="Stop syncing" if self.np_on else "Start syncing music")
         if self.np_on:
+            self.np_status("Looking for Apple Music or iTunes…")
             threading.Thread(target=self._np_loop, daemon=True).start()
         else:
             threading.Thread(target=lambda: self._np_push({"isPlaying": False}), daemon=True).start()
-            self.np_lbl.configure(text="Off. Visitors see “Not listening right now”.")
+            self.np_status("Off. Visitors see “Not listening right now”.")
+
+    def np_status(self, text: str):
+        """Show what the sync is doing under the button (safe from any thread)."""
+        if getattr(self, "_np_text", None) == text:
+            return
+        self._np_text = text
+        self.ui(lambda: self.np_lbl.configure(text=text))
 
     def _np_push(self, payload: dict):
+        label = "Sending song to your site" if payload.get("isPlaying") else "Telling your site you stopped listening"
+        tid = self.task_start(label)
         payload = {"isPlaying": False, "title": "", "artist": "", "album": "", "artworkUrl": "", "url": "", **payload,
                    "updatedAt": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
         try:
             self.gh.replace_branch(self.settings["now_playing_branch"], {"now-playing.json": payload}, "Now playing")
             self.np_last = payload
+            self.log(f"Sent to your site: {payload['title']} · {payload['artist']}" if payload["isPlaying"]
+                     else "Sent to your site: not listening right now")
+            self.task_done(tid, f"♫ {payload['title']} · {payload['artist']}" if payload["isPlaying"] else "Shows “Not listening right now”")
+            return True
         except Exception as e:
-            self.log(f"Now playing update failed: {e}")
+            self.task_fail(tid, label, e)
+            self.np_status(f"Couldn't update your site: {e}")
+            return False
 
     def _np_loop(self):
         paused_since = None
@@ -1385,23 +1733,37 @@ class Studio(tk.Tk):
             try:
                 t = self.np_reader.read()
             except Exception as e:
-                self.log(f"Couldn't read Apple Music: {e}")
+                if str(e) != getattr(self, "_np_last_err", ""):
+                    self._np_last_err = str(e)
+                    self.add_error("Reading what’s playing", e)
                 t = None
             now = time.time()
             if t and t["isPlaying"] and t["title"]:
                 paused_since = None
                 key = (t["title"], t["artist"])
                 if key != last_key or now - last_beat > 600:  # refresh every 10 min so it never looks stale
-                    art, url = lookup_track(t["title"], t["artist"])
-                    self._np_push({**t, "isPlaying": True, "artworkUrl": art, "url": url})
-                    last_key, last_beat = key, now
-                    self.ui(lambda t=t: self.np_lbl.configure(text=f"Live: {t['title']} · {t['artist']}"))
+                    art, url = lookup_track(t["title"], t["artist"], strict=t.get("source") == "browser")
+                    where = (f" (Apple Music in {t['app']})" if t.get("source") == "browser"
+                             else " (iTunes)" if t.get("app") == "iTunes" else "")
+                    payload = {k: v for k, v in t.items() if k not in ("source", "app")}
+                    if self._np_push({**payload, "isPlaying": True, "artworkUrl": art, "url": url}):
+                        last_key, last_beat = key, now
+                        self.np_status(f"♫ Live: {t['title']} · {t['artist']}{where}\nSent to your site at {time.strftime('%H:%M')}. "
+                                       "Visitors see it within a few minutes.")
             else:
                 paused_since = paused_since or now
+                if t:
+                    self.np_status(f"Paused: {t['title'] or 'Apple Music'}"
+                                   + ("" if last_key is None else "  (your site switches to “Not listening” after 90 seconds)"))
+                else:
+                    others = [a for a in self.np_reader.seen_apps if a not in ("Apple Music", "iTunes")]
+                    if self.np_reader.allow_browser and others:
+                        others = [f"{a} (no music with an album playing)" for a in others]
+                    self.np_status("Waiting for music. Open Apple Music (the app or music.apple.com) or iTunes and press play."
+                                   + (f"\nOther media seen: {', '.join(others)} (not synced)." if others else ""))
                 if last_key is not None and now - paused_since > 90:
-                    self._np_push({"isPlaying": False})
-                    last_key = None
-                    self.ui(lambda: self.np_lbl.configure(text="Paused. Visitors see “Not listening right now”."))
+                    if self._np_push({"isPlaying": False}):
+                        last_key = None
             time.sleep(5)
 
     # ---------------------------------------------------------------- close
@@ -1418,7 +1780,28 @@ def main():
     if sys.version_info < (3, 10):
         print("Drayspo Studio needs Python 3.10 or newer.")
         sys.exit(1)
-    Studio().mainloop()
+    if os.name == "nt":
+        # Its own taskbar identity, so Windows shows Studio's icon instead of Python's.
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Drayspo.Studio")
+        except Exception:
+            pass
+    try:
+        Studio().mainloop()
+    except Exception:
+        # Studio runs without a console window, so a crash at start-up is written down and shown.
+        import traceback
+        HOME.mkdir(parents=True, exist_ok=True)
+        log = HOME / "studio-error.log"
+        log.write_text(traceback.format_exc(), encoding="utf-8")
+        try:
+            root = tk.Tk()
+            root.withdraw()
+            messagebox.showerror(APP, f"Drayspo Studio couldn't start.\n\nDetails were saved to:\n{log}")
+        except Exception:
+            pass
+        raise
 
 
 if __name__ == "__main__":

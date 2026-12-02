@@ -49,14 +49,27 @@ Nothing reaches the live site until you press **Publish**. The publish workflow 
 ## Everyday use
 
 - **Edit** in the tabs. Every change is autosaved locally, and the status line shows whether the draft is saved to GitHub and whether it matches the live site.
-- **Preview** builds and opens the real site with your draft. The first time takes a minute, because it downloads the site code and installs its packages. After that, press Preview again after an edit to refresh it.
+- **Preview draft** builds and opens the real site with your draft. The first time takes a minute, because it downloads the site code and installs its packages. After that, press Preview again after an edit to refresh it.
 - **Save draft to GitHub** backs up your draft and lets you continue on another computer. It does not change the live site.
 - **Publish** saves the draft, marks it live, runs the publish workflow, and tells you when drayspo.com has updated.
 - **Thoughts:** use *Estimate minutes from post* for the read time (about 200 words a minute), and *Set link from title* to give the post a readable link (`#thoughts/<id>`).
-- **Music:** paste a playlist link from Apple Music (Share › Copy Link). *Start syncing Apple Music* reads what's playing in the Apple Music app every few seconds and updates the site when the song changes. Album art and the song link come from Apple's public search. When you pause for more than 90 seconds, or close Studio, the site switches to "Not listening right now".
+- **Music:** paste a playlist link from Apple Music (Share › Copy Link). *Start syncing music* reads what's playing in the Apple Music app, iTunes, or music.apple.com in your browser every few seconds (Studio only reads iTunes when it's already open; it never starts it) and updates the site when the song changes. Album art and the song link come from Apple's public search. When you pause for more than 90 seconds, or close Studio, the site switches to "Not listening right now".
 - **Sections:** tick to show or hide sections, and use the arrows to reorder them. When the site's code gains new fields or sections (after a Lovable change), Studio adds them to your draft automatically, with new sections hidden, and lists them in the log.
 - **Resume:** *Choose new resume PDF…* checks that it's a real PDF with your name in it, sets its title and author to your name (removing Word's "Microsoft Word - ….docx" title and any work sensitivity labels), and makes it the draft. Visitors always download it as `<your name>-Resume.pdf`. Like everything else, it goes live only when you Publish. Publishing also saves it to `public/resume.pdf` on `main` (what GitHub shows) and to the sync overlay, so a Lovable sync never brings the old copy back.
 - **Advanced:** the whole content file as JSON, for anything the tabs don't cover.
+
+## Where everything lives
+
+| Place | What's there |
+|---|---|
+| `content` branch | `content/draft.json` (your draft, never shipped), `content/live.json` (what the site is built from, written only by Publish), `content/resume-draft.pdf` and `content/resume.pdf`, `content/holo-photo.*` (hero photo) |
+| `now-playing` branch | `now-playing.json`: only the current song. Studio replaces the whole branch each time, so no listening history builds up |
+| `main` | The site code from Lovable, plus the published resume and hero photo in `public/` and `tools/upstream-sync/overlay/public/` |
+| Your PC | `%USERPROFILE%\.drayspo-studio\`: the working draft (`draft.json`, autosaved), draft resume and photo, settings, and the preview copy of the site (`site\`) |
+
+Don't delete the `content` or `now-playing` branches: the site's build and the Music section read from them.
+
+**Sync from dev** (toolbar) runs the *Sync from upstream* workflow, which brings the latest design and code from your dev environment into `main`. Your content and the live site don't change until you use Preview draft and Publish.
 
 ## Notes
 

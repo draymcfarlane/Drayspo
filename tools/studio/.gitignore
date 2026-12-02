@@ -1,7 +1,12 @@
-.venv/
-__pycache__/
 setup-report.txt
 install-report.txt
 push-report.txt
+shortcut-report.txt
 commit-msg.txt
 commit-and-push.bat
+_to_delete/
+.venv/
+__pycache__/
+.pytest_cache/
+build/dist/
+build/work/

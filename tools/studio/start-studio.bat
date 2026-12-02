@@ -1,5 +1,5 @@
 @echo off
-rem Double-click to run Drayspo Studio. The first run sets everything up.
+rem Starts Drayspo Studio. The first run sets everything up; after that it opens straight away.
 cd /d "%~dp0"
 set "PATH=%USERPROFILE%\.bun\bin;%LOCALAPPDATA%\Microsoft\WinGet\Links;%LOCALAPPDATA%\Programs\Python\Python312;%PATH%"
 set "PY="
@@ -10,7 +10,14 @@ if not defined PY (
   pause
   exit /b 1
 )
-if not exist .venv\Scripts\python.exe %PY% -m venv .venv
+if not exist .venv\Scripts\python.exe (
+  echo Setting up Drayspo Studio for the first time...
+  %PY% -m venv .venv
+)
 .venv\Scripts\python.exe -m pip install -q --disable-pip-version-check -r requirements.txt
-.venv\Scripts\python.exe studio.py
-if errorlevel 1 pause
+if errorlevel 1 (
+  echo Could not install Studio's packages. Check your internet connection and try again.
+  pause
+  exit /b 1
+)
+start "" .venv\Scripts\pythonw.exe studio.py
