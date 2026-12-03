@@ -26,14 +26,51 @@
       "hero",
       "about",
       "experience",
+      "skills",
       "projects",
       "github",
+      "tools",
       "music",
       "thoughts",
-      "skills",
       "contact"
     ],
-    "hiddenSections": []
+    "hiddenSections": [],
+    "categories": [
+      {
+        "id": "home",
+        "label": "Home",
+        "sections": [
+          "hero",
+          "about",
+          "experience",
+          "skills"
+        ]
+      },
+      {
+        "id": "work",
+        "label": "Work",
+        "sections": [
+          "projects",
+          "github",
+          "tools"
+        ]
+      },
+      {
+        "id": "personal",
+        "label": "Personal",
+        "sections": [
+          "music",
+          "thoughts"
+        ]
+      },
+      {
+        "id": "contact",
+        "label": "Contact",
+        "sections": [
+          "contact"
+        ]
+      }
+    ]
   },
   "content": {
     "name": "Dray McFarlane",
@@ -187,9 +224,21 @@
     "brand": {
       "strong": "Dray’s Po",
       "tail": "rtfolio"
-    }
+    },
+    "tools": [
+      {
+        "name": "Figma",
+        "url": "https://www.figma.com/",
+        "icon": "/media/tools/figma.png?v=b418ebb4",
+        "note": "Used for concepts, website designs, mindmaps"
+      }
+    ]
   },
   "polling": {
     "intervalSeconds": 30
+  },
+  "release": {
+    "version": "1.0.1",
+    "date": "2026-12-03"
   }
 }
