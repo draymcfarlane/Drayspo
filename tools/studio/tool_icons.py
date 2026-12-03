@@ -1,15 +1,23 @@
-"""Finds a website's own icon for the Tools section, checks it really is an image, and stores it."""
+"""Finds a website's own icon for the Tools section, checks it really is an image, and stores it as PNG."""
 from __future__ import annotations
 
 import hashlib
+import io
 import re
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 MAX_ICON = 512 * 1024
+MAX_SIDE = 256   # icons are scaled down to fit 256×256
+SMALL = 48       # smaller than this, Studio also asks Google for a sharper copy
 EXTS = ("png", "ico", "svg", "jpg", "webp", "gif")
-USER_AGENT = "DrayspoStudio"
+# Some sites turn away anything that doesn't look like a browser, so Studio asks like one.
+USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+              "Chrome/131.0.0.0 Safari/537.36")
+ACCEPT = "text/html,application/xhtml+xml,image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
+# The site's favicon as Google has it: used when the site itself won't hand one over.
+GOOGLE = "https://www.google.com/s2/favicons?domain={host}&sz=128"
 
 
 class IconError(Exception):
@@ -121,11 +129,64 @@ def _host(url: str) -> str:
 
 
 def _get(session, url: str, timeout: float):
-    return session.get(url, timeout=timeout, headers={"User-Agent": USER_AGENT})
+    return session.get(url, timeout=timeout, headers={"User-Agent": USER_AGENT, "Accept": ACCEPT})
 
 
-def fetch_icon(url: str, session=None, timeout: float = 10) -> tuple[str | None, bytes, str]:
-    """(site name, icon bytes, extension) for a tool's link."""
+def to_png(data: bytes, ext: str) -> tuple[bytes, str, tuple[int, int]]:
+    """(bytes, ext, (w, h)) ready to store: PNG for any picture (an ICO keeps its largest size, anything over
+    256×256 is scaled down, transparency is kept); an SVG is returned as it is."""
+    if ext == "svg":
+        return data, "svg", (0, 0)
+    from PIL import Image
+    try:
+        img = Image.open(io.BytesIO(data))
+        if img.format == "ICO":
+            img = img.ico.getimage(max(img.ico.sizes(), key=lambda s: s[0] * s[1]))
+        img.load()
+        img = img.convert("RGBA")
+        if max(img.size) > MAX_SIDE:
+            img.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
+        out = io.BytesIO()
+        img.save(out, "PNG", optimize=True)
+        return out.getvalue(), "png", img.size
+    except Exception as e:
+        raise IconError("That file isn't a picture Studio can read.") from e
+
+
+def _try(session, url: str, timeout: float):
+    """(bytes, ext, size) when url gives a usable picture, else None."""
+    try:
+        r = _get(session, url, timeout)
+    except Exception:
+        return None
+    data = r.content or b""
+    if r.status_code != 200 or len(data) > MAX_ICON:
+        return None
+    ext = sniff(data)
+    if not ext:
+        return None
+    try:
+        return to_png(data, ext)
+    except IconError:
+        return None
+
+
+def icon_info(path: Path) -> str:
+    """The line under the preview, e.g. "64×64 PNG · 6 KB"."""
+    path = Path(path)
+    if path.suffix.lower() == ".svg":
+        return "SVG icon · shows on the site"
+    from PIL import Image
+    with Image.open(path) as im:
+        w, h = im.size
+    return f"{w}×{h} {path.suffix[1:].upper()} · {max(1, path.stat().st_size // 1024)} KB"
+
+
+def fetch_icon(url: str, session=None, timeout: float = 10) -> tuple[str | None, bytes, str, tuple[int, int]]:
+    """(site name, icon bytes, extension, (w, h)) for a tool's link.
+
+    Tries the icons the page lists (largest PNG first), then the site's /favicon.ico, then Google's copy of
+    the site's favicon. An icon smaller than 48px is swapped for Google's if Google has a bigger one."""
     if session is None:
         import requests
         session = requests.Session()
@@ -133,28 +194,31 @@ def fetch_icon(url: str, session=None, timeout: float = 10) -> tuple[str | None,
     if "//" not in url:
         url = f"https://{url}"
     host = _host(url)
+    page, page_error = None, None
     try:
         page = _get(session, url, timeout)
     except Exception as e:
-        raise IconError(f"Couldn't reach {host}: {e}") from e
-    base = getattr(page, "url", None) or url
-    name, cands = parse_page(page.text if page.status_code == 200 else "", base)
+        page_error = e
+    base = (getattr(page, "url", None) or url) if page is not None else url
+    ok_page = page is not None and page.status_code == 200
+    name, cands = parse_page(page.text if ok_page else "", base)
     origin = f"{urlparse(base).scheme or 'https'}://{urlparse(base).netloc or host}"
-    tried = set()
+    best, tried = None, set()
     for icon_url in [c["url"] for c in rank(cands)] + [f"{origin}/favicon.ico"]:
         if icon_url in tried:
             continue
         tried.add(icon_url)
-        try:
-            r = _get(session, icon_url, timeout)
-        except Exception:
-            continue
-        data = r.content or b""
-        if r.status_code != 200 or len(data) > MAX_ICON:
-            continue
-        ext = sniff(data)
-        if ext:
-            return name, data, ext
+        best = _try(session, icon_url, timeout)
+        if best:
+            break
+    if best is None or (best[1] != "svg" and max(best[2]) < SMALL):
+        google = _try(session, GOOGLE.format(host=host), timeout)
+        if google and (best is None or max(google[2]) > max(best[2])):
+            best = google
+    if best:
+        return (name, *best)
+    if page_error is not None:
+        raise IconError(f"Couldn't reach {host}: {page_error}") from page_error
     raise IconError(f"Couldn't find an icon on {host}. Use Choose icon file… instead.")
 
 

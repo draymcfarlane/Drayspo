@@ -17,18 +17,24 @@ def rel(ver, assets=True, draft=False, pre=False, body=""):
 
 
 def test_find_update_picks_newest_with_assets():
-    releases = [rel("1.3.0", draft=True), rel("1.2.1", assets=False), rel("1.2.0", body="X"),
-                rel("1.1.1", body="Y"), rel("1.0.0", body="Z"), {"tag_name": "site-v9.0.0", "assets": []}]
-    up = u.find_update(releases, "1.1.0")
-    assert up.version == "1.2.0"
-    assert up.zip_url == "https://dl/DrayspoStudio-1.2.0-win64.zip"
-    assert up.sha_url == "https://dl/DrayspoStudio-1.2.0-win64.zip.sha256"
-    assert up.page_url.endswith("studio-v1.2.0")
-    assert up.notes == {"1.2.0": "X", "1.1.1": "Y"}
+    releases = [rel("1.5", draft=True), rel("1.4", assets=False), rel("1.3", body="X"),
+                rel("1.2", body="Y"), rel("1.0", body="Z"), {"tag_name": "site-v9.0", "assets": []}]
+    up = u.find_update(releases, "1.1")
+    assert up.version == "1.3"
+    assert up.zip_url == "https://dl/DrayspoStudio-1.3-win64.zip"
+    assert up.sha_url == "https://dl/DrayspoStudio-1.3-win64.zip.sha256"
+    assert up.page_url.endswith("studio-v1.3")
+    assert up.notes == {"1.3": "X", "1.2": "Y"}
 
 
 def test_find_update_none_when_current():
-    assert u.find_update([rel("1.1.0")], "1.1.0") is None
+    assert u.find_update([rel("1.0")], "1.0") is None
+
+
+def test_find_update_ignores_old_three_number_releases():
+    # studio-v1.1.0 and studio-v1.0.0 came before the switch to two numbers.
+    assert u.find_update([rel("1.1.0"), rel("1.0.0")], "1.0") is None
+    assert u.find_update([rel("1.1.0"), rel("1.1")], "1.0").version == "1.1"
 
 
 class Stream:

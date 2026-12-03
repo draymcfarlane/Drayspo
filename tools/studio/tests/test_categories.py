@@ -33,12 +33,70 @@ def test_normalize_repairs_broken_layout():
                   {"id": "", "label": "B", "sections": ["hero", "music"]}])
     c.normalize(lay)
     secs = all_sections(lay)
-    assert secs.count("hero") == 1 and "hero" in lay["categories"][0]["sections"]
-    assert "bogus" not in secs
-    assert sorted(secs) == sorted(c.SECTION_IDS)
-    assert lay["categories"][1]["sections"] == ["music"]
+    assert secs == ["hero", "music"]
     assert [cat["id"] for cat in lay["categories"]] == ["a", "b"]
     assert lay["sectionOrder"] == c.flatten(lay)
+    # Sections in no category are off the site now (kept in hiddenSections), not dumped into the first one.
+    assert sorted(c.off_site(lay)) == sorted(set(c.SECTION_IDS) - {"hero", "music"})
+    assert set(c.off_site(lay)) <= set(lay["hiddenSections"])
+
+
+def test_old_content_is_unchanged():
+    # Review focus: content saved by Studio 1.1.0 (every section placed, no "hidden") loads as it was.
+    lay = layout(copy.deepcopy(c.DEFAULT_CATEGORIES), hidden=["music"])
+    before = copy.deepcopy(lay)
+    c.normalize(lay)
+    assert lay["categories"] == before["categories"]
+    assert lay["hiddenSections"] == ["music"]
+    assert c.off_site(lay) == []
+
+
+def test_normalize_keeps_hidden_only_when_true():
+    cats = copy.deepcopy(c.DEFAULT_CATEGORIES)
+    cats[2]["hidden"] = True
+    cats[3]["hidden"] = False
+    lay = layout(cats)
+    c.normalize(lay)
+    assert lay["categories"][2]["hidden"] is True
+    assert "hidden" not in lay["categories"][3]
+
+
+def test_take_off_site_and_add_back():
+    lay = layout(copy.deepcopy(c.DEFAULT_CATEGORIES))
+    c.take_off_site(lay, "music")
+    assert c.off_site(lay) == ["music"] and "music" in lay["hiddenSections"]
+    assert "music" not in lay["sectionOrder"]
+    c.add_section(lay, "music", "work")
+    assert lay["categories"][1]["sections"][-1] == "music"
+    assert "music" not in lay["hiddenSections"] and c.off_site(lay) == []
+
+
+def test_add_section_moves_from_another_category_and_keeps_its_hidden_state():
+    lay = layout(copy.deepcopy(c.DEFAULT_CATEGORIES), hidden=["skills"])
+    c.add_section(lay, "skills", "work")
+    assert c.category_of(lay, "skills") == "work" and "skills" in lay["hiddenSections"]
+
+
+def test_hiding_categories():
+    lay = layout(copy.deepcopy(c.DEFAULT_CATEGORIES))
+    c.set_category_hidden(lay, "personal", True)
+    assert lay["categories"][2]["hidden"] is True
+    c.set_category_hidden(lay, "personal", False)
+    assert "hidden" not in lay["categories"][2]
+
+
+def test_last_shown_category_cannot_be_hidden():
+    # Review focus: the site needs at least one category to show.
+    lay = layout([{"id": "a", "label": "A", "sections": ["hero"]}, {"id": "b", "label": "B", "sections": ["about"], "hidden": True}])
+    with pytest.raises(ValueError, match="Keep at least one category shown"):
+        c.set_category_hidden(lay, "a", True)
+
+
+def test_site_menu_skips_hidden_and_empty_categories():
+    lay = layout(copy.deepcopy(c.DEFAULT_CATEGORIES), hidden=["contact"])
+    c.add_category(lay, "Extras")
+    c.set_category_hidden(lay, "personal", True)
+    assert c.site_menu(lay) == ["Home", "Work"]
 
 
 def test_category_may_share_id_with_its_own_section():
@@ -50,14 +108,27 @@ def test_category_may_share_id_with_its_own_section():
 def test_delete_last_category_refused():
     lay = layout([{"id": "all", "label": "All", "sections": list(c.SECTION_IDS)}])
     with pytest.raises(ValueError, match="Keep at least one category"):
-        c.delete_category(lay, "all")
+        c.delete_category(lay, "all", None)
 
 
-def test_delete_moves_sections_to_first():
+def test_delete_last_shown_category_refused():
+    lay = layout([{"id": "a", "label": "A", "sections": ["hero"]}, {"id": "b", "label": "B", "sections": [], "hidden": True}])
+    with pytest.raises(ValueError, match="Keep at least one category shown"):
+        c.delete_category(lay, "a", "b")
+
+
+def test_delete_moves_sections_where_you_choose():
     lay = layout(copy.deepcopy(c.DEFAULT_CATEGORIES))
-    c.delete_category(lay, "personal")
+    c.delete_category(lay, "personal", "contact")
     assert [cat["id"] for cat in lay["categories"]] == ["home", "work", "contact"]
-    assert lay["categories"][0]["sections"][-2:] == ["music", "thoughts"]
+    assert lay["categories"][-1]["sections"] == ["contact", "music", "thoughts"]
+
+
+def test_delete_can_take_sections_off_the_site():
+    lay = layout(copy.deepcopy(c.DEFAULT_CATEGORIES))
+    c.delete_category(lay, "personal", None)
+    assert c.off_site(lay) == ["music", "thoughts"]
+    assert {"music", "thoughts"} <= set(lay["hiddenSections"])
 
 
 def test_move_section_between_categories():
@@ -113,3 +184,14 @@ def test_normalize_only_uses_sections_the_site_knows():
     assert "tools" not in c.flatten(lay)
     assert sorted(c.flatten(lay)) == sorted(known)
     assert lay["categories"][1]["sections"] == ["projects", "github"]
+
+
+def test_sidebar_model_adds_off_site_group_and_hidden_flags():
+    lay = layout(copy.deepcopy(c.DEFAULT_CATEGORIES))
+    c.take_off_site(lay, "music")
+    c.set_category_hidden(lay, "contact", True)
+    groups = c.sidebar_model(lay, lay["hiddenSections"])
+    assert [g["label"] for g in groups] == ["Home", "Work", "Personal", "Contact", "Not on the site", "Settings"]
+    assert [g["id"] for g in groups][-2:] == ["__offsite", "__settings"]
+    assert groups[3]["hidden"] is True and groups[0]["hidden"] is False
+    assert [r["label"] for r in groups[4]["rows"]] == ["Music"]

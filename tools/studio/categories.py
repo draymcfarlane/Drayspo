@@ -72,14 +72,65 @@ def normalize(layout: dict, known=None) -> list[dict]:
         if not cid or cid != _slug(cid) or cid in taken or (cid in SECTION_IDS and cid not in sections):
             cid = make_id(label, taken)
         taken.add(cid)
-        out.append({"id": cid, "label": label, "sections": sections})
+        cat = {"id": cid, "label": label, "sections": sections}
+        if raw.get("hidden") is True:
+            cat["hidden"] = True
+        out.append(cat)
     if not out:
         out = [dict(cat, sections=[s for s in cat["sections"] if s in known]) for cat in copy.deepcopy(DEFAULT_CATEGORIES)]
         seen = {s for cat in out for s in cat["sections"]}
-    out[0]["sections"] += [s for s in known if s not in seen]
+    # A known section in no category is off the site: kept (and hidden), never dumped into the first category.
+    hidden = layout.setdefault("hiddenSections", [])
+    hidden += [s for s in known if s not in seen and s not in hidden]
     layout["categories"] = out
     layout["sectionOrder"] = flatten(layout)
     return out
+
+
+def off_site(layout: dict) -> list[str]:
+    """Sections taken off the site: in no category, kept in hiddenSections."""
+    placed = set(flatten(layout))
+    hidden = set(layout.get("hiddenSections", []))
+    return [s for s in SECTION_IDS if s in hidden and s not in placed]
+
+
+def take_off_site(layout: dict, sid: str) -> None:
+    for cat in layout["categories"]:
+        if sid in cat["sections"]:
+            cat["sections"].remove(sid)
+    hidden = layout.setdefault("hiddenSections", [])
+    if sid not in hidden:
+        hidden.append(sid)
+    layout["sectionOrder"] = flatten(layout)
+
+
+def add_section(layout: dict, sid: str, cid: str) -> None:
+    """Put a section in a category: from another category (keeping Shown/Hidden) or back onto the site (shown)."""
+    was_off = sid not in flatten(layout)
+    move_section(layout, sid, cid)
+    if was_off and sid in layout.get("hiddenSections", []):
+        layout["hiddenSections"].remove(sid)
+
+
+def _shown_others(layout: dict, cid: str) -> list[dict]:
+    return [c for c in layout["categories"] if c["id"] != cid and not c.get("hidden")]
+
+
+def set_category_hidden(layout: dict, cid: str, hidden: bool) -> None:
+    cat = _find(layout, cid)
+    if hidden:
+        if not _shown_others(layout, cid):
+            raise ValueError("Keep at least one category shown")
+        cat["hidden"] = True
+    else:
+        cat.pop("hidden", None)
+
+
+def site_menu(layout: dict) -> list[str]:
+    """The labels in the site's menu: shown categories with at least one shown section."""
+    hidden = set(layout.get("hiddenSections", []))
+    return [c["label"] for c in layout["categories"]
+            if not c.get("hidden") and any(s not in hidden for s in c["sections"])]
 
 
 def flatten(layout: dict) -> list[str]:
@@ -111,12 +162,19 @@ def rename_category(layout: dict, cid: str, label: str) -> None:
     _find(layout, cid)["label"] = label.strip() or _find(layout, cid)["label"]
 
 
-def delete_category(layout: dict, cid: str) -> None:
+def delete_category(layout: dict, cid: str, dest: str | None) -> None:
+    """Delete a category. Its sections move to `dest`, or come off the site when dest is None."""
     if len(layout["categories"]) <= 1:
         raise ValueError("Keep at least one category")
     cat = _find(layout, cid)
+    if not cat.get("hidden") and not _shown_others(layout, cid):
+        raise ValueError("Keep at least one category shown")
     layout["categories"].remove(cat)
-    layout["categories"][0]["sections"] += cat["sections"]
+    if dest:
+        _find(layout, dest)["sections"] += cat["sections"]
+    else:
+        hidden = layout.setdefault("hiddenSections", [])
+        hidden += [s for s in cat["sections"] if s not in hidden]
     layout["sectionOrder"] = flatten(layout)
 
 
@@ -141,18 +199,25 @@ def move_section(layout: dict, sid: str, to_cid: str, index: int | None = None) 
     layout["sectionOrder"] = flatten(layout)
 
 
+def _rows(sids: list[str], hidden: list[str], mark_hidden: bool = True) -> list[dict]:
+    rows = []
+    for sid in sids:
+        if sid in SECTION_TAB:
+            rows.append({"kind": "tab", "tab": SECTION_TAB[sid], "section": sid, "label": SECTION_TAB[sid],
+                         "hidden": mark_hidden and sid in hidden})
+        elif sid in AUTOMATIC:
+            rows.append({"kind": "auto", "tab": None, "section": sid, "label": AUTOMATIC[sid],
+                         "hidden": mark_hidden and sid in hidden})
+    return rows
+
+
 def sidebar_model(layout: dict, hidden: list[str]) -> list[dict]:
-    groups = []
-    for cat in layout["categories"]:
-        rows = []
-        for sid in cat["sections"]:
-            if sid in SECTION_TAB:
-                rows.append({"kind": "tab", "tab": SECTION_TAB[sid], "section": sid, "label": SECTION_TAB[sid],
-                             "hidden": sid in hidden})
-            elif sid in AUTOMATIC:
-                rows.append({"kind": "auto", "tab": None, "section": sid, "label": AUTOMATIC[sid],
-                             "hidden": sid in hidden})
-        groups.append({"label": cat["label"], "rows": rows})
-    groups.append({"label": "Settings", "rows": [
+    """The sidebar: your categories, then "Not on the site" (only when something is off), then Settings."""
+    groups = [{"id": cat["id"], "label": cat["label"], "hidden": bool(cat.get("hidden")),
+               "rows": _rows(cat["sections"], hidden)} for cat in layout["categories"]]
+    off = off_site(layout)
+    if off:
+        groups.append({"id": "__offsite", "label": "Not on the site", "hidden": False, "rows": _rows(off, hidden, False)})
+    groups.append({"id": "__settings", "label": "Settings", "hidden": False, "rows": [
         {"kind": "tab", "tab": t, "section": None, "label": t, "hidden": False} for t in SETTINGS_TABS]})
     return groups

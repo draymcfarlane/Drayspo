@@ -97,3 +97,65 @@ def test_new_section_prompt_places_section(studio_home):
         assert "tools" not in a.draft["layout"]["hiddenSections"]
     finally:
         a.destroy()
+
+
+def test_take_a_section_off_the_site_and_back(app):
+    app.cat_take_off("music")
+    app.update()
+    assert ("Not on the site", "Music") in app.sidebar_rows()
+    assert "music" in app.draft["layout"]["hiddenSections"] and "music" not in c.flatten(app.draft["layout"])
+    app.cat_add_section("music", "personal")
+    app.update()
+    assert ("Personal", "Music") in app.sidebar_rows()
+    assert "music" not in app.draft["layout"]["hiddenSections"]
+
+
+def test_add_section_choices(app):
+    app.cat_take_off("music")
+    choices = app.cat_add_choices("personal")
+    assert choices[0] == ("music", None)  # off the site first
+    assert ("skills", "Home") in choices and ("tools", "Work") in choices
+    assert all(sid != "thoughts" for sid, _ in choices)  # already here
+
+
+def test_hide_and_show_a_category(app):
+    app.cat_set_hidden("personal", True)
+    assert app.draft["layout"]["categories"][2]["hidden"] is True
+    app.cat_set_hidden("personal", False)
+    assert "hidden" not in app.draft["layout"]["categories"][2]
+
+
+def test_last_shown_category_cannot_be_hidden(app, monkeypatch):
+    import studio
+    told = []
+    monkeypatch.setattr(studio.messagebox, "showinfo", lambda *a, **k: told.append(a[1]))
+    for cid in ("work", "personal", "contact"):
+        app.cat_set_hidden(cid, True)
+    app.cat_set_hidden("home", True)
+    assert told == ["Keep at least one category shown"]
+    assert "hidden" not in app.draft["layout"]["categories"][0]
+
+
+def test_delete_category_asks_where_its_sections_go(app, monkeypatch):
+    monkeypatch.setattr(app, "_ask_delete_dest", lambda cat: "contact")
+    app.cat_delete("personal")
+    assert app.draft["layout"]["categories"][-1]["sections"] == ["contact", "music", "thoughts"]
+    monkeypatch.setattr(app, "_ask_delete_dest", lambda cat: None)
+    app.cat_delete("contact")
+    assert c.off_site(app.draft["layout"]) == ["music", "thoughts", "contact"]
+
+
+def test_delete_category_cancelled(app, monkeypatch):
+    monkeypatch.setattr(app, "_ask_delete_dest", lambda cat: False)
+    app.cat_delete("personal")
+    assert [x["id"] for x in app.draft["layout"]["categories"]] == ["home", "work", "personal", "contact"]
+
+
+def test_categories_tab_shows_the_site_menu_and_off_site_column(app):
+    app.cat_take_off("music")
+    app.show_tab("Categories")
+    app.update()
+    texts = texts_in(app.tabs["Categories"])
+    assert "SITE MENU" in texts and "Not on the site" in texts and "+ New category" in texts
+    assert "drayspo.com/#work" in texts
+    assert app.cat_menu_labels() == ["Home", "Work", "Personal", "Contact"]

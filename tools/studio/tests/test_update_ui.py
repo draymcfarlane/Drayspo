@@ -25,13 +25,13 @@ def release(ver, body):
             "assets": [{"name": n, "browser_download_url": f"https://dl/{n}"} for n in names]}
 
 
-RELEASES = [release("1.2.0", "Tools tab notes."), release("1.1.1", "Faster preview.")]
+RELEASES = [release("1.2", "Tools tab notes."), release("1.1", "Faster preview.")]
 
 
 @pytest.fixture
 def app(studio_home, monkeypatch):
     import studio
-    monkeypatch.setattr(studio, "STUDIO_VERSION", "1.1.0")
+    monkeypatch.setattr(studio, "STUDIO_VERSION", "1.0")
     a = open_studio(studio_home, site_default())
     yield a
     a.destroy()
@@ -39,14 +39,14 @@ def app(studio_home, monkeypatch):
 
 def test_dialog_copy(app):
     from update_ui import UpdateDialog
-    up = updater.find_update(RELEASES, "1.1.0")
-    d = UpdateDialog(app, "1.1.0", up, on_update=lambda: None, on_later=lambda: None)
+    up = updater.find_update(RELEASES, "1.0")
+    d = UpdateDialog(app, "1.0", up, on_update=lambda: None, on_later=lambda: None)
     app.update()
     texts = texts_in(d)
     assert "A new version is ready" in texts
-    assert "Version 1.2.0 is out. You have version 1.1.0." in texts
+    assert "Version 1.2 is out. You have version 1.0." in texts
     assert "What's new" in texts
-    assert d.notes_text() == versioning.whats_new(up.notes, "1.1.0") == "Tools tab notes.\n\nFrom v1.1.1: Faster preview."
+    assert d.notes_text() == versioning.whats_new(up.notes, "1.0") == "Tools tab notes.\n\nFrom v1.1: Faster preview."
     assert {"UPDATE NOW", "Later", "Release page"} <= set(texts)
     d.destroy()
 
@@ -55,10 +55,10 @@ def test_check_updates_shows_card_and_bottom_label(app, monkeypatch):
     monkeypatch.setattr(updater, "fetch_releases", lambda *a, **k: RELEASES)
     app.check_updates()
     assert pump(app, lambda: app.available_update is not None)
-    assert app.available_update.version == "1.2.0"
-    assert app.bottom_update_lbl.cget("text") == "Version 1.2.0 is available."
+    assert app.available_update.version == "1.2"
+    assert app.bottom_update_lbl.cget("text") == "Version 1.2 is available."
     card = texts_in(app.update_card)
-    assert "Update available" in card and "v1.2.0 is ready to install" in card
+    assert "Update available" in card and "v1.2 is ready to install" in card
     assert app.update_dialog is not None and app.update_dialog.winfo_exists()
 
 
@@ -69,7 +69,7 @@ def test_later_does_not_reopen_for_same_version(app, monkeypatch):
     app.update_dialog.later()
     app.update()
     app.check_updates()
-    assert pump(app, lambda: app.bottom_update_lbl.cget("text") == "Version 1.2.0 is available.")
+    assert pump(app, lambda: app.bottom_update_lbl.cget("text") == "Version 1.2 is available.")
     time.sleep(0.1)
     app.update()
     assert app.update_dialog is None

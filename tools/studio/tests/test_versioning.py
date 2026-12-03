@@ -5,61 +5,62 @@ import versioning as v
 
 
 def test_parse_accepts_leading_v():
-    assert v.parse("v1.2.3") == (1, 2, 3)
-    assert v.parse("1.2.3") == (1, 2, 3)
+    assert v.parse("v1.2") == (1, 2)
+    assert v.parse("1.2") == (1, 2)
+    assert v.parse("1.0") == (1, 0)
 
 
-@pytest.mark.parametrize("bad", ["1.2", "abc", "1.2.3.4", "", "1.x.3"])
-def test_parse_rejects_non_semver(bad):
+@pytest.mark.parametrize("bad", ["1.2.3", "abc", "1", "", "1.x", "1.1.0"])
+def test_parse_rejects_anything_but_two_numbers(bad):
     with pytest.raises(ValueError):
         v.parse(bad)
 
 
 def test_is_newer_compares_numerically():
-    assert v.is_newer("1.10.0", "1.9.9")
-    assert not v.is_newer("1.2.3", "1.2.3")
+    assert v.is_newer("1.10", "1.9")
+    assert not v.is_newer("1.2", "1.2")
 
 
 def test_bump():
-    assert v.bump("1.2.3", "minor") == "1.3.0"
-    assert v.bump("1.2.3", "patch") == "1.2.4"
-    assert v.bump("1.2.3", "major") == "2.0.0"
+    assert v.bump("1.9", "minor") == "1.10"
+    assert v.bump("1.4", "major") == "2.0"
 
 
-def test_latest_ignores_other_prefixes_and_bad_tags():
-    assert v.latest(["site-v1.0.0", "site-v1.2.0", "studio-v9.0.0", "site-vX"], "site-v") == "1.2.0"
+def test_latest_ignores_other_prefixes_and_three_part_tags():
+    assert v.latest(["site-v1.0", "site-v1.1.0", "site-v1.2", "studio-v9.0", "site-vX"], "site-v") == "1.2"
     assert v.latest([], "site-v") is None
 
 
 def test_suggest_first_release():
-    assert v.suggest_site_version(None, []) == ("1.0.0", "First release")
+    assert v.suggest_site_version(None, []) == ("1.0", "First release")
 
 
-def test_suggest_patch_when_only_content_changed():
-    ver, reason = v.suggest_site_version("1.2.3", ["tools/studio/x.py", "public/media/a.png", "public/resume.pdf"])
-    assert ver == "1.2.4"
-    assert reason == "Only content changed since v1.2.3"
+def test_suggest_next_minor_when_only_content_changed():
+    ver, reason = v.suggest_site_version("1.2", ["tools/studio/x.py", "public/media/a.png", "public/resume.pdf"])
+    assert ver == "1.3"
+    assert reason == "Only content changed since v1.2"
 
 
-def test_suggest_minor_when_code_changed():
-    assert v.suggest_site_version("1.2.3", ["src/components/SideNav.tsx"]) == ("1.3.0", "The site's code changed since v1.2.3")
+def test_suggest_next_minor_when_code_changed():
+    assert v.suggest_site_version("1.2", ["src/components/SideNav.tsx"]) == ("1.3", "The site's code changed since v1.2")
 
 
 def test_validate_new():
-    assert "greater than" in v.validate_new("1.2.3", "1.2.3")
-    assert "x.y.z" in v.validate_new("abc", None)
-    assert v.validate_new("1.0.0", None) is None
-    assert v.validate_new("1.3.0", "1.2.3") is None
+    assert "greater than" in v.validate_new("1.2", "1.2")
+    assert "like 1.2" in v.validate_new("abc", None)
+    assert "like 1.2" in v.validate_new("1.2.3", None)
+    assert v.validate_new("1.0", None) is None
+    assert v.validate_new("2.0", "1.9") is None
 
 
 def test_changelog_sections():
-    md = "# Changelog\n\n## 1.1.0 — 2026-12-02\nA\n\n## 1.0.0 — 2026-11-08\nB\n"
-    assert v.changelog_sections(md) == {"1.1.0": "A", "1.0.0": "B"}
+    md = "# Changelog\n\n## v1.1 — 2026-12-20\nA\n\n## v1.0 — 2026-12-03\nB\n\n## 1.1.0 — old\nC\n"
+    assert v.changelog_sections(md) == {"1.1": "A", "1.0": "B"}
 
 
 def test_whats_new_orders_newest_first_with_from_prefix():
-    notes = {"1.2.0": "X", "1.1.1": "Y", "1.0.0": "Z"}
-    assert v.whats_new(notes, "1.1.0") == "X\n\nFrom v1.1.1: Y"
+    notes = {"1.3": "X", "1.2": "Y", "1.1": "Z"}
+    assert v.whats_new(notes, "1.1") == "X\n\nFrom v1.2: Y"
 
 
 def test_data_dir_follows_env(studio_home):
@@ -69,8 +70,8 @@ def test_data_dir_follows_env(studio_home):
 def test_read_version(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "app_dir", lambda: tmp_path)
     assert paths.read_version() == "0.0.0"
-    (tmp_path / "VERSION").write_text("1.1.0\n")
-    assert paths.read_version() == "1.1.0"
+    (tmp_path / "VERSION").write_text("1.0\n")
+    assert paths.read_version() == "1.0"
 
 
 def test_source_mode_has_no_install_dir():

@@ -7,7 +7,7 @@ from PyInstaller.utils.hooks import collect_submodules
 
 HERE = Path(SPECPATH).resolve().parent          # tools/studio
 VERSION = (HERE / "VERSION").read_text(encoding="utf-8").strip()
-nums = [int(x) for x in VERSION.split(".")] + [0]
+nums = ([int(x) for x in VERSION.split(".")] + [0, 0, 0, 0])[:4]   # Windows wants four numbers: 1.0 → 1.0.0.0
 
 # Windows "Details" tab: product name and version.
 version_file = Path(workpath) / "version_info.txt"
@@ -27,7 +27,7 @@ version_file.write_text(f"""VSVersionInfo(
 )
 """, encoding="utf-8")
 
-hidden = ["keyring.backends.Windows", "win32com", "win32com.client", "pythoncom", "pywintypes"]
+hidden = ["keyring.backends.Windows", "win32com", "win32com.client", "pythoncom", "pywintypes", "PIL._tkinter_finder"]
 try:
     hidden += collect_submodules("winrt")
 except Exception:
@@ -44,7 +44,7 @@ a = Analysis(
         (str(HERE / "assets" / "splash"), "assets/splash"),
     ],
     hiddenimports=hidden,
-    excludes=["numpy", "PIL", "pytest", "PyInstaller"],
+    excludes=["numpy", "pytest", "PyInstaller"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

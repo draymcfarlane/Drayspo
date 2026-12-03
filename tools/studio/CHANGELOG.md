@@ -1,19 +1,15 @@
 # Drayspo Studio changelog
 
-Each version's notes appear in Studio's "A new version is ready" window and on its GitHub release.
+Each version's notes appear in Studio's "A new version is ready" window and on its GitHub release. Versions have two numbers: v1.0, v1.1, v2.0.
 
-## 1.1.0 — 2026-12-02
+## v1.0 — 2026-12-03
 
-Studio is now an app: DrayspoStudio.exe opens with an animated splash while it connects and loads your content, and it updates itself. When a new version is out, Studio shows what's new and installs it with UPDATE NOW, then reopens. Advanced can roll back to the previous version.
+The first release with two-number versions. Install it with DrayspoStudio-1.0-setup.exe from the release page; after that, Studio updates itself.
 
-Your sidebar follows your site's categories. Create, rename, reorder and delete categories in the new Categories tab, and move any section between them. The site's menu shows the same categories, and each one shows only its own sections.
+Tools: make your own groups and pick one for each tool, and the site shows a heading per group. Add many… adds a whole list at once (Name = Link = Description = Group, one per line), with a preview first. Icons are saved as PNG, so every icon shows in Studio, and when a site's own icons can't be fetched Studio uses its favicon.
 
-New Tools tab: paste a tool's link and Studio grabs its icon. Tools appear as cards on your site after you Publish.
+The sidebar folds by category, with your place marked, and Settings sits at the bottom with your Studio version. The Categories tab shows each category as a column: add sections, switch them between Shown and Hidden, take them off the site without losing anything, and hide a whole category.
 
-Publish asks for a version number and suggests the next one. Each publish becomes a release on GitHub, and the version shows in your site's footer.
+Copy, cut, paste and select all work in every field, with any keyboard layout or Caps Lock on, and fields have a right-click menu. Ctrl+S saves your draft to GitHub.
 
-Contact details and links have their own Contact tab. Pull latest and Sync from dev are under the Sync menu.
-
-## 1.0.0 — 2026-11-08
-
-The Activity panel shows what's running, with a ✓ or ✕ for each task, and Errors lists anything that went wrong with a suggested fix. Music sync also reads iTunes and music.apple.com in your browser. Sync from dev brings design and code changes into your repo. Fixed new Thoughts not saving when the list was empty.
+Publish suggests the next version (v1.0, v1.1 …) and your site's footer shows it.

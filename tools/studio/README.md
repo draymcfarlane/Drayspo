@@ -7,7 +7,7 @@ A desktop app for editing drayspo.com: profile, categories and sections, thought
    ├─ edit ──► local draft  (%USERPROFILE%\.drayspo-studio\draft.json, autosaved)
    ├─ Preview draft ─► the real site on http://127.0.0.1:4321 with your draft
    ├─ Save draft to GitHub ─► content branch: content/draft.json   (never shipped)
-   ├─ Publish v1.2.3 ─► content/live.json  +  runs "Publish to drayspo.com"  →  release site-v1.2.3
+   ├─ Publish v1.2 ─► content/live.json  +  runs "Publish to drayspo.com"  →  release site-v1.2
    └─ Now playing ─► now-playing branch: now-playing.json  (read by the site every minute)
 ```
 
@@ -15,8 +15,8 @@ Nothing reaches the live site until you press **Publish**. The publish workflow 
 
 ## Install
 
-1. **Install Bun and Git** (Preview runs the site locally with them). `install-tools.bat` installs Bun with winget; get Git for Windows from git-scm.com if `git --version` doesn't work.
-2. **Double-click `install-studio.bat`.** It downloads the latest Studio from the repo's GitHub Releases, checks it, installs it in `%LOCALAPPDATA%\Programs\Drayspo Studio` (no admin needed) and adds **Drayspo Studio** to your Desktop and Start menu.
+1. **Download the installer.** On GitHub, open the repo's **Releases**, pick the newest **Drayspo Studio vX.Y**, and download `DrayspoStudio-X.Y-setup.exe`. Windows may say "Windows protected your PC" because the file isn't code-signed: choose **More info › Run anyway**.
+2. **Run it and click Install.** It installs Studio for you only (no admin needed) into `%LOCALAPPDATA%\Programs\Drayspo Studio`, adds Start menu and desktop shortcuts and an uninstaller (Settings › Apps), and, if you leave the box ticked, installs Git and Bun with winget so **Preview draft** works. Running it again over an existing install updates it in place; your settings and drafts are kept.
 3. **Open Studio** and paste your GitHub token when asked (first run only). Create it under GitHub › Settings › Developer settings › Fine-grained tokens:
    - Repository access: **Only select repositories** › **Drayspo**
    - Permissions: **Contents: Read and write** and **Actions: Read and write**
@@ -27,11 +27,12 @@ The token lives in Windows Credential Manager, never in a file.
 ## Everyday use
 
 - **Start-up.** A splash plays while Studio loads your draft, connects to GitHub, gets the latest content and checks for updates. If GitHub doesn't answer within 8 seconds, Studio opens offline and keeps trying.
-- **Sidebar.** Your tabs are grouped by your site's categories (Home, Work, Personal, Contact…), with Settings (Categories, Resume, Advanced) at the bottom. GitHub shows as "automatic": it reads your GitHub link.
-- **Categories.** Create, rename, reorder and delete categories, and move sections between them with **Move to…**. On the site, the menu shows your categories and each category shows only its own sections. Untick a section to hide it.
-- **Tools.** Paste a tool's link and press **+ Add tool**: Studio fetches the site's icon and name. **Refresh icon** tries again; **Choose icon file…** uses your own (PNG, ICO, SVG, JPG, WebP or GIF, up to 512 KB). Icons are published with your content, so visitors never load them from another site.
+- **Sidebar.** Your tabs fold under your site's categories (Home, Work, Personal, Contact…); click a category to open or close it. A dot marks the tab you're on, GitHub is tagged AUTO (it reads your GitHub link), and Tools shows how many tools you have. Sections you've taken off the site sit under "Not on the site". Settings (Categories, Resume, Advanced) and your Studio version are at the bottom.
+- **Categories.** Each category is a column. Switch a section between Shown and Hidden, move it with ⋯ › Move to, or take it off the site (nothing is deleted). **+ Add section** brings back a section or moves one in. A category's ⋯ menu renames, hides, reorders or deletes it; deleting asks where its sections go. The "Site menu" strip shows what visitors see.
+- **Tools.** Paste a tool's link and press **+ Add tool**: Studio fetches the site's icon and name. **Add many…** takes a list, one per line: `Name = Link = Description = Group` (or with `|` or tabs, so you can paste rows from a spreadsheet), shows a preview, then adds them and fetches their icons in the background. Make your own groups with **+ New group** and pick one per tool; on the site each group gets a heading. **Refresh icon** tries again; **Choose icon file…** uses your own. Icons are saved as PNG and published with your content.
+- **Shortcuts.** Ctrl+A, C, X, V and Z work in every field (any keyboard layout, Caps Lock on or off), right-click a field for Cut/Copy/Paste/Select all, and Ctrl+S saves your draft to GitHub.
 - **Preview draft** builds and opens the real site with your draft. **Save draft to GitHub** backs it up without changing the live site.
-- **Publish** suggests the next version: a patch (1.2.3 → 1.2.4) when only content changed, a minor (→ 1.3.0) when the site's code changed since the last release. Change it if you like and add what changed. Studio follows the build until drayspo.com is updated and the release `site-vX.Y.Z` exists on GitHub. The version shows in the site's footer.
+- **Publish** suggests the next version (v1.0, v1.1, v1.2 …) and says whether the site's code or only content changed since the last release. Type v2.0 for a big change, and add what changed. Studio follows the build until drayspo.com is updated and the release `site-vX.Y` exists on GitHub. The version shows in the site's footer.
 - **Sync ▾** › *Pull latest content* reloads your draft from GitHub; *Sync from dev* brings Lovable's latest design and code into the repo.
 - **Thoughts:** *Estimate minutes from post* and *Set link from title* (`#thoughts/<id>`).
 - **Music:** paste an Apple Music playlist link. *Start syncing music* reads what's playing in Apple Music, iTunes or music.apple.com every few seconds and updates the site.
@@ -47,10 +48,10 @@ The previous version is kept: **Advanced › Roll back to the previous version**
 
 | Tag | Made by | When |
 |---|---|---|
-| `site-vX.Y.Z` | `publish.yml` | After a Publish has deployed successfully. Notes: your "What changed" plus the commits since the last site release. |
-| `studio-vX.Y.Z` | `release-studio.yml` | When `tools/studio/VERSION` changes on `main`. It tests and builds `DrayspoStudio-X.Y.Z-win64.zip` (+ `.sha256`) on Windows and attaches them. Notes come from `CHANGELOG.md`. |
+| `site-vX.Y` | `publish.yml` | After a Publish has deployed successfully. Notes: your "What changed" plus the commits since the last site release. |
+| `studio-vX.Y` | `release-studio.yml` | When `tools/studio/VERSION` changes on `main`. It tests and builds, on Windows, `DrayspoStudio-X.Y-setup.exe` (the installer) and `DrayspoStudio-X.Y-win64.zip` (+ `.sha256`, what Studio's updater downloads). Notes come from `CHANGELOG.md`. |
 
-To release a new Studio: change the code, add a `## X.Y.Z — date` section to `CHANGELOG.md`, put `X.Y.Z` in `VERSION`, and push.
+Versions have two numbers (1.0, 1.1, 2.0). To release a new Studio: change the code, add a `## vX.Y — date` section to `CHANGELOG.md`, put `X.Y` in `VERSION`, and push. Releases from before v1.0 (`studio-v1.0.0`, `studio-v1.1.0`) are ignored and can be deleted on GitHub.
 
 ## Running from source (development)
 

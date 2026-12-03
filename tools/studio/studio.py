@@ -44,7 +44,11 @@ import requests
 import categories
 import paths
 import resume_pdf
+import bulk
+from sidebar import Sidebar
+import shortcuts
 import tool_icons
+import toolgroups
 import update_ui
 import updater
 import versioning
@@ -616,8 +620,11 @@ class ListEditor(ttk.Frame):
 
         left = ttk.Frame(self, style="TFrame")
         left.pack(side="left", fill="y", padx=(0, 16))
+        # exportselection=False: otherwise reselecting a row takes the text selection away from the fields,
+        # and Ctrl+A then Ctrl+C copies nothing.
         self.lb = tk.Listbox(left, width=34, height=22, bg=PANEL, fg=TEXT, selectbackground=PRIMARY,
-                             highlightthickness=0, borderwidth=0, activestyle="none", font=("Segoe UI", 10))
+                             highlightthickness=0, borderwidth=0, activestyle="none", font=("Segoe UI", 10),
+                             exportselection=False)
         self.lb.pack(fill="y", expand=True)
         self.lb.bind("<<ListboxSelect>>", lambda e: self._select())
         bar = ttk.Frame(left, style="TFrame")
@@ -725,6 +732,7 @@ class ListEditor(ttk.Frame):
                     w.insert(0, str(new[key]))
             self.loading = False
         item = self.items()[self.index]
+        before_label, changed = self.label(item), False
         for key, (w, kind) in self.widgets.items():
             v = self.get_value(key)
             if kind == "int":
@@ -734,10 +742,15 @@ class ListEditor(ttk.Frame):
                     continue
             if kind == "multiline" and key == "highlights":
                 v = [line for line in v.split("\n") if line.strip()]
-            item[key] = v
-        self.lb.delete(self.index)
-        self.lb.insert(self.index, self.label(item))
-        self.lb.selection_set(self.index)
+            if item.get(key, "" if kind not in ("tags",) else []) != v:
+                item[key] = v
+                changed = True
+        if not changed:
+            return  # e.g. Ctrl, arrows or Ctrl+A: nothing to save, and the text selection is left alone
+        if self.label(item) != before_label:
+            self.lb.delete(self.index)
+            self.lb.insert(self.index, self.label(item))
+            self.lb.selection_set(self.index)
         self.app.mark_dirty()
 
     def _add(self):
@@ -764,6 +777,453 @@ class ListEditor(ttk.Frame):
         self.index = i + d
         self.refresh()
         self.app.mark_dirty()
+
+
+class ToolsEditor(ttk.Frame):
+    """Tools under your own groups: a folding list on the left, the selected tool's fields on the right.
+
+    Selecting a group row lets the buttons work on the group (move, delete). Deleting a group never deletes
+    its tools: they move to "Other"."""
+
+    FIELDS = [("url", "Link", "text"), ("name", "Name", "text"), ("note", "Note (optional)", "text")]
+    NO_GROUP, NEW_GROUP, OTHER = "No group", "New group…", "__other"
+
+    def __init__(self, master, app, extra=None):
+        super().__init__(master, style="TFrame")
+        self.app = app
+        self.index: int | None = None
+        self.sel_group: str | None = None
+        self.loading = False
+        self._icons: dict[str, tk.PhotoImage] = {}
+        self._labels: dict[str, str] = {}
+
+        left = ttk.Frame(self, style="TFrame")
+        left.pack(side="left", fill="y", padx=(0, 16))
+        self.tree = ttk.Treeview(left, show="tree", selectmode="browse", height=18, style="Tools.Treeview")
+        self.tree.column("#0", width=250, stretch=True)
+        self.tree.tag_configure("group", foreground=MUTED, font=("Segoe UI Semibold", 9))
+        self.tree.pack(fill="both", expand=True)
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self._select())
+        self.tree.bind("<<TreeviewOpen>>", lambda e: self._remember_open(True))
+        self.tree.bind("<<TreeviewClose>>", lambda e: self._remember_open(False))
+        self.tree.bind("<Button-3>", self._group_menu)
+        bar = ttk.Frame(left, style="TFrame")
+        bar.pack(fill="x", pady=(8, 0))
+        ttk.Button(bar, text="+ New group", command=self.new_group, padding=(8, 6)).pack(side="left")
+        ttk.Button(bar, text="Delete", command=self.delete_selected, padding=(8, 6)).pack(side="left", padx=4)
+        ttk.Button(bar, text="↑", width=2, command=lambda: self.move_selected(-1)).pack(side="left")
+        ttk.Button(bar, text="↓", width=2, command=lambda: self.move_selected(1)).pack(side="left", padx=(4, 0))
+
+        self.form = ttk.Frame(self, style="Panel.TFrame", padding=18)
+        self.form.pack(side="left", fill="both", expand=True)
+        self.widgets = {}
+        for row, (key, label, kind) in enumerate(self.FIELDS):
+            ttk.Label(self.form, text=label, style="Panel.TLabel").grid(row=row, column=0, sticky="nw", pady=6, padx=(0, 12))
+            w = ttk.Entry(self.form)
+            w.bind("<KeyRelease>", lambda e: self._changed())
+            w.grid(row=row, column=1, sticky="nsew", pady=6)
+            self.widgets[key] = (w, kind)
+        r = len(self.FIELDS)
+        ttk.Label(self.form, text="Group", style="Panel.TLabel").grid(row=r, column=0, sticky="nw", pady=6, padx=(0, 12))
+        self.group_cb = ttk.Combobox(self.form, state="readonly", width=34)
+        self.group_cb.grid(row=r, column=1, sticky="w", pady=6)
+        self.group_cb.bind("<<ComboboxSelected>>", lambda e: self._group_picked())
+        self.form.columnconfigure(1, weight=1)
+        if extra:
+            extra(self, r + 1)
+        self.refresh()
+
+    # ---- data
+    def content(self) -> dict:
+        return self.app.draft["content"]
+
+    def items(self) -> list:
+        return self.content().setdefault("tools", [])
+
+    def current_group(self) -> str | None:
+        """The group a new tool should join: the selected group, or the selected tool's group."""
+        if self.sel_group and self.sel_group != self.OTHER:
+            return self.sel_group
+        if self.index is not None and self.index < len(self.items()):
+            return toolgroups.group_of(self.content(), self.items()[self.index])
+        return None
+
+    def rows(self) -> list[tuple[str | None, list[str]]]:
+        """(group label, tool names) as the list shows them; one (None, names) row when there are no groups."""
+        out = []
+        for iid in self.tree.get_children(""):
+            if iid.startswith("g:"):
+                out.append((self._labels[iid], [self.tree.item(ch, "text").strip() for ch in self.tree.get_children(iid)]))
+            else:
+                if not out or out[-1][0] is not None:
+                    out.append((None, []))
+                out[-1][1].append(self.tree.item(iid, "text").strip())
+        return out
+
+    # ---- drawing
+    def _icon(self, tool: dict):
+        icon = tool.get("icon") or ""
+        if icon in self._icons:
+            return self._icons[icon]
+        img = ""
+        path = tool_icons.local_path(self.app.tool_media_dir(), icon)
+        if path and path.exists() and path.suffix.lower() != ".svg":
+            try:
+                from PIL import Image, ImageTk
+                with Image.open(path) as im:
+                    im = im.convert("RGBA")
+                    im.thumbnail((18, 18), Image.LANCZOS)
+                    img = ImageTk.PhotoImage(im, master=self)
+            except Exception:
+                img = ""
+        self._icons[icon] = img
+        return img
+
+    def refresh(self):
+        c = self.content()
+        open_state = self.app.sync.setdefault("tool_groups_open", {})
+        self.tree.delete(*self.tree.get_children(""))
+        self._labels = {}
+        has_groups = bool(toolgroups.groups(c))
+        for g, idxs in toolgroups.grouped(c):
+            parent = ""
+            if has_groups:
+                gid = g["id"] if g else self.OTHER
+                label = g["label"] if g else "Other"
+                parent = f"g:{gid}"
+                self._labels[parent] = label
+                self.tree.insert("", "end", iid=parent, text=f"{label.upper()}    {len(idxs)}",
+                                 open=open_state.get(gid, True), tags=("group",))
+            for i in idxs:
+                tool = self.items()[i]
+                self.tree.insert(parent, "end", iid=f"t:{i}", text="  " + (tool.get("name") or "(untitled)"),
+                                 image=self._icon(tool))
+        self.group_cb.configure(values=[g["label"] for g in toolgroups.groups(c)] + [self.NO_GROUP, self.NEW_GROUP])
+        if self.sel_group and self.tree.exists(f"g:{self.sel_group}"):
+            self.select_group(self.sel_group)
+        elif self.items():
+            self.select_tool(min(self.index or 0, len(self.items()) - 1))
+        else:
+            self.index = None
+            self._load({})
+
+    def select_tool(self, i: int):
+        iid = f"t:{i}"
+        parent = self.tree.parent(iid)
+        if parent:
+            self.tree.item(parent, open=True)
+        self.index, self.sel_group = i, None
+        self.tree.selection_set(iid)
+        self.tree.see(iid)
+        self._load(self.items()[i])
+
+    def select_group(self, gid: str):
+        iid = f"g:{gid}"
+        self.index, self.sel_group = None, gid
+        self.tree.selection_set(iid)
+        self.tree.see(iid)
+        self._load({})
+
+    def _select(self):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        iid = sel[0]
+        if iid.startswith("t:"):
+            i = int(iid[2:])
+            if i != self.index or self.sel_group:
+                self.index, self.sel_group = i, None
+                self._load(self.items()[i])
+        elif iid[2:] != self.sel_group:
+            self.index, self.sel_group = None, iid[2:]
+            self._load({})
+
+    def _load(self, item: dict):
+        self.loading = True
+        state = "normal" if self.index is not None else "disabled"
+        for key, (w, _) in self.widgets.items():
+            w.configure(state="normal")
+            w.delete(0, "end")
+            w.insert(0, str(item.get(key) or ""))
+            w.configure(state=state)
+        gid = toolgroups.group_of(self.content(), item) if item else None
+        g = next((x for x in toolgroups.groups(self.content()) if x["id"] == gid), None)
+        self.group_cb.set(g["label"] if g else (self.NO_GROUP if item else ""))
+        self.group_cb.configure(state="readonly" if self.index is not None else "disabled")
+        self.loading = False
+
+    # ---- editing
+    def _changed(self):
+        if self.loading or self.index is None:
+            return
+        tool = self.items()[self.index]
+        changed = False
+        for key, (w, _) in self.widgets.items():
+            v = w.get().strip()
+            if tool.get(key, "") != v:
+                tool[key] = v
+                changed = True
+        if changed:
+            self.tree.item(f"t:{self.index}", text="  " + (tool.get("name") or "(untitled)"))
+            self.app.mark_dirty()
+
+    def _group_picked(self):
+        if self.index is None:
+            return
+        c, v = self.content(), self.group_cb.get()
+        if v == self.NEW_GROUP:
+            label = simpledialog.askstring(APP, "Name of the new group", parent=self)
+            if not label or not label.strip():
+                return self._load(self.items()[self.index])
+            gid = (toolgroups.find_group_by_label(c, label) or toolgroups.add_group(c, label))["id"]
+        elif v == self.NO_GROUP:
+            gid = None
+        else:
+            g = toolgroups.find_group_by_label(c, v)
+            gid = g["id"] if g else None
+        tool = self.items().pop(self.index)
+        toolgroups.set_tool_group(tool, gid)
+        self.index = toolgroups.insert_tool(c, tool)
+        self.app.mark_dirty()
+        self.refresh()
+
+    def new_group(self):
+        label = simpledialog.askstring(APP, "Name of the new group", parent=self)
+        if not label or not label.strip():
+            return
+        try:
+            g = toolgroups.add_group(self.content(), label)
+        except ValueError as e:
+            return messagebox.showinfo(APP, str(e))
+        self.app.sync.setdefault("tool_groups_open", {})[g["id"]] = True
+        self.app.mark_dirty()
+        self.sel_group = g["id"]
+        self.refresh()
+
+    def rename_group(self, gid: str):
+        g = next(x for x in toolgroups.groups(self.content()) if x["id"] == gid)
+        label = simpledialog.askstring(APP, "New name for the group", initialvalue=g["label"], parent=self)
+        if label and label.strip():
+            toolgroups.rename_group(self.content(), gid, label)
+            self.app.mark_dirty()
+            self.refresh()
+
+    def delete_selected(self):
+        c = self.content()
+        if self.sel_group:
+            if self.sel_group == self.OTHER:
+                return messagebox.showinfo(APP, "“Other” holds tools with no group, so it can't be deleted.")
+            g = next(x for x in toolgroups.groups(c) if x["id"] == self.sel_group)
+            n = sum(1 for t in self.items() if t.get("group") == g["id"])
+            msg = f"Delete the group “{g['label']}”?" + (f"\n\nIts {n} tool{'s' if n != 1 else ''} stay, under Other." if n else "")
+            if messagebox.askyesno(APP, msg):
+                toolgroups.delete_group(c, g["id"])
+                self.sel_group = None
+                self.app.mark_dirty()
+                self.refresh()
+        elif self.index is not None:
+            tool = self.items()[self.index]
+            if messagebox.askyesno(APP, f"Delete “{tool.get('name') or 'this tool'}”?"):
+                self.items().pop(self.index)
+                self.index = max(0, self.index - 1) if self.items() else None
+                self.app.mark_dirty()
+                self.refresh()
+
+    def move_selected(self, delta: int):
+        c = self.content()
+        if self.sel_group and self.sel_group != self.OTHER:
+            toolgroups.move_group(c, self.sel_group, delta)
+        elif self.index is not None:
+            self.index = toolgroups.move_tool(c, self.index, delta)
+        else:
+            return
+        self.app.mark_dirty()
+        self.refresh()
+
+    def _remember_open(self, is_open: bool):
+        iid = self.tree.focus()
+        if iid.startswith("g:"):
+            self.app.sync.setdefault("tool_groups_open", {})[iid[2:]] = is_open
+            self.app.save_state()
+
+    def _group_menu(self, event):
+        iid = self.tree.identify_row(event.y)
+        if not iid.startswith("g:") or iid == f"g:{self.OTHER}":
+            return
+        gid = iid[2:]
+        self.select_group(gid)
+        m = tk.Menu(self, tearoff=False, bg=PANEL, fg=TEXT, activebackground=PRIMARY, activeforeground="#FFFFFF")
+        m.add_command(label="Rename…", command=lambda: self.rename_group(gid))
+        m.add_command(label="Move up", command=lambda: self.move_selected(-1))
+        m.add_command(label="Move down", command=lambda: self.move_selected(1))
+        m.add_separator()
+        m.add_command(label="Delete group…", command=self.delete_selected)
+        try:
+            m.tk_popup(event.x_root, event.y_root)
+        finally:
+            m.grab_release()
+
+
+class IconQueue:
+    """Fetches icons for many tools one at a time, off the UI thread, without blocking the rest of Studio.
+
+    Progress shows as one "Fetching icons" task under Activity; a site with no icon is listed under Errors
+    and the queue carries on. Save draft and Publish wait for the queue (wait_then)."""
+
+    def __init__(self, app):
+        self.app = app
+        self.pending: list[dict] = []
+        self.running = False
+        self.done = self.total = self.failed = 0
+        self.tid = None
+        self._waiters: list = []
+        self._lock = threading.Lock()
+
+    @property
+    def busy(self) -> bool:
+        return self.running
+
+    def add(self, tools: list[dict]):
+        if not tools:
+            return
+        with self._lock:
+            self.pending.extend(tools)
+            self.total += len(tools)
+            start = not self.running
+            self.running = True
+        if start:
+            self.done = self.failed = 0
+            self.tid = self.app.task_start("Fetching icons")
+            threading.Thread(target=self._work, daemon=True).start()
+        self.app.task_update(self.tid, f"{self.done} of {self.total}")
+
+    def wait_then(self, fn):
+        if self.running:
+            self._waiters.append(fn)
+        else:
+            fn()
+
+    def _work(self):
+        media = self.app.tool_media_dir()
+        while True:
+            with self._lock:
+                tool = self.pending.pop(0) if self.pending else None
+            if tool is None:
+                break
+            url = tool.get("url", "")
+            host = tool_icons._host(url)
+            try:
+                name, data, ext, _size = tool_icons.fetch_icon(url, timeout=10)
+                auto = tool.get("name") in ("", host)
+                slug = tool_icons.slug_for(name if auto and name else tool.get("name", ""), url)
+                result, err = (name if auto else None, tool_icons.store_icon(media, slug, data, ext)), None
+            except Exception as e:  # listed under Errors; the queue goes on
+                result, err = None, e
+            self.app.ui(lambda t=tool, r=result, e=err, h=host: self._one(t, r, e, h))
+        self.app.ui(self._finished)
+
+    def _one(self, tool, result, err, host):
+        self.done += 1
+        if err is not None:
+            self.failed += 1
+            self.app.add_error(f"Fetching the icon for {host}", err)
+        else:
+            name, icon = result
+            if name:
+                tool["name"] = name
+            tool["icon"] = icon
+            self.app.mark_dirty()
+            self.app._refresh_tools()
+        self.app.task_update(self.tid, f"{self.done} of {self.total}" + (f" · {self.failed} couldn't be found" if self.failed else ""))
+
+    def _finished(self):
+        # Runs on the UI thread after every result has been applied, so "busy" ends only once all icons are in.
+        with self._lock:
+            if self.pending:  # more were added while the worker was finishing
+                threading.Thread(target=self._work, daemon=True).start()
+                return
+            self.running = False
+        ok = self.done - self.failed
+        self.app.task_done(self.tid, f"{ok} of {self.done} icons saved" + (f" · {self.failed} not found" if self.failed else ""))
+        self.total = 0
+        waiters, self._waiters = self._waiters, []
+        for fn in waiters:
+            fn()
+
+
+class AddManyDialog(tk.Toplevel):
+    """Add many tools at once: paste lines, check the preview, add."""
+
+    def __init__(self, app):
+        super().__init__(app, bg=PANEL)
+        self.app = app
+        self.title("Add many tools")
+        self.transient(app)
+        self.geometry("820x660")
+        self.minsize(640, 520)
+        wrap = ttk.Frame(self, style="Panel.TFrame", padding=20)
+        wrap.pack(fill="both", expand=True)
+        ttk.Label(wrap, text="Add many tools", style="Panel.TLabel", font=("Segoe UI Semibold", 15),
+                  foreground=TEXT).pack(anchor="w")
+        ttk.Label(wrap, style="Panel.TLabel", wraplength=760, justify="left",
+                  text="One tool per line: Name = Link = Description = Group. Only the name and link are needed. "
+                       "You can also put | or a tab between them, so rows copied from a spreadsheet work as they are. "
+                       "A group that doesn't exist yet is created.").pack(anchor="w", pady=(6, 10))
+        self.text = tk.Text(wrap, height=9, wrap="none", bg="#0F0D17", fg=TEXT, insertbackground=TEXT, relief="flat",
+                            font=("Consolas", 10), padx=10, pady=8, undo=True)
+        self.text.pack(fill="x")
+        self.text.bind("<KeyRelease>", lambda e: self._later())
+        self.text.bind("<<Paste>>", lambda e: self._later(), add="+")
+        ttk.Label(wrap, text="Preview", style="Panel.TLabel", foreground=TEXT).pack(anchor="w", pady=(14, 6))
+        self.tree = ttk.Treeview(wrap, columns=("mark", "name", "link", "group"), show="headings", height=9,
+                                 style="Tools.Treeview")
+        for col, label, width in (("mark", "", 34), ("name", "Name", 200), ("link", "Link", 250), ("group", "Group", 240)):
+            self.tree.heading(col, text=label)
+            self.tree.column(col, width=width, stretch=col != "mark", anchor="center" if col == "mark" else "w")
+        self.tree.tag_configure("dup", foreground=MUTED)
+        self.tree.tag_configure("error", foreground="#FDE68A")
+        self.tree.pack(fill="both", expand=True)
+        bar = ttk.Frame(wrap, style="Panel.TFrame")
+        bar.pack(fill="x", pady=(12, 0))
+        self.summary_lbl = ttk.Label(bar, text="", style="Panel.TLabel")
+        self.summary_lbl.pack(side="left")
+        self.add_btn = ttk.Button(bar, text="Add tools", style="Accent.TButton", command=self.confirm)
+        self.add_btn.pack(side="right")
+        ttk.Button(bar, text="Cancel", command=self.destroy).pack(side="right", padx=8)
+        self.rows: list[dict] = []
+        self._job = None
+        self.refresh()
+        self.text.focus_set()
+
+    def _later(self):
+        if self._job:
+            self.after_cancel(self._job)
+        self._job = self.after(150, self.refresh)
+
+    def refresh(self):
+        self._job = None
+        self.rows = bulk.parse(self.text.get("1.0", "end"), self.app.draft["content"])
+        self.tree.delete(*self.tree.get_children())
+        for r in self.rows:
+            host = tool_icons._host(r["url"]) if r["url"] else ""
+            if r["status"] == "add":
+                group = (r["group_label"] or "No group") + ("  · NEW" if r["new_group"] else "")
+                self.tree.insert("", "end", values=("✓", r["name"] or f"(from {host})", host, group))
+            elif r["status"] == "duplicate":
+                self.tree.insert("", "end", values=("–", r["name"] or host, host, r["message"]), tags=("dup",))
+            else:
+                self.tree.insert("", "end", values=("!", r["message"], "No link found on this line", "Fix the line or leave it out"),
+                                 tags=("error",))
+        n = sum(r["status"] == "add" for r in self.rows)
+        self.summary_lbl.configure(text=bulk.summary(self.rows))
+        self.add_btn.configure(text=f"Add {n} tool{'s' if n != 1 else ''}" if n else "Add tools",
+                               state="normal" if n else "disabled")
+
+    def confirm(self):
+        self.refresh()
+        if any(r["status"] == "add" for r in self.rows):
+            self.app.add_many(self.rows)
+            self.destroy()
 
 
 # --------------------------------------------------------------------------- app
@@ -841,6 +1301,8 @@ class Studio(tk.Tk):
         self._finishing = False
         self._after_reveal: list = []
         self.title(f"{APP} v{STUDIO_VERSION}")
+        shortcuts.install(self, on_save=lambda: self.push_draft())  # Ctrl+A/C/X/V/Z in every field, Ctrl+S saves
+        self.icon_queue = IconQueue(self)
         self._set_icon()
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         self.geometry(f"{min(1460, sw - 40)}x{min(900, sh - 80)}")
@@ -848,7 +1310,6 @@ class Studio(tk.Tk):
         self.configure(bg=BG)
         HOME.mkdir(parents=True, exist_ok=True)
         self.current_tab = "Profile"
-        self._side_buttons: dict[str, tk.Button] = {}
         self.available_update: updater.Update | None = None
         self.update_dialog: update_ui.UpdateDialog | None = None
         self._dismissed_update: str | None = None
@@ -919,6 +1380,14 @@ class Studio(tk.Tk):
         s.configure("Vertical.TScrollbar", background=FIELD, troughcolor=BG, bordercolor=BG, arrowcolor=MUTED,
                     lightcolor=FIELD, darkcolor=FIELD)
         s.layout("Hidden.TNotebook.Tab", [])
+        s.configure("Tools.Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT, rowheight=28,
+                    borderwidth=0, font=("Segoe UI", 10))
+        s.map("Tools.Treeview", background=[("selected", "#2B1F47")], foreground=[("selected", "#FFFFFF")])
+        s.layout("Tools.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+        s.configure("TCombobox", fieldbackground=FIELD, background=FIELD, foreground=TEXT, arrowcolor=TEXT,
+                    bordercolor=FIELD, lightcolor=FIELD, darkcolor=FIELD, padding=5)
+        s.map("TCombobox", fieldbackground=[("readonly", FIELD)], foreground=[("readonly", TEXT)],
+              selectbackground=[("readonly", FIELD)], selectforeground=[("readonly", TEXT)])
 
     def _build(self):
         top = ttk.Frame(self, padding=(18, 14))
@@ -969,62 +1438,31 @@ class Studio(tk.Tk):
 
     # ---------------------------------------------------------------- sidebar
     def _build_sidebar(self, parent):
-        self.side = tk.Frame(parent, bg=PANEL, width=210)
+        self.side = Sidebar(parent, on_select=self.show_tab, on_toggle=self._sidebar_toggled,
+                            on_check_updates=lambda: self.check_updates(manual=True), version=STUDIO_VERSION)
         self.side.pack(side="left", fill="y", padx=(0, 14))
-        self.side.pack_propagate(False)
-        self.side_rows = tk.Frame(self.side, bg=PANEL)
-        self.side_rows.pack(fill="both", expand=True, padx=8, pady=(6, 0))
-        self.version_lbl = tk.Label(self.side, text=f"v{STUDIO_VERSION}", bg=PANEL, fg=MUTED, font=("Segoe UI", 9), anchor="w")
-        self.version_lbl.pack(side="bottom", fill="x", padx=14, pady=(8, 12))
-        self.update_card = update_ui.UpdateCard(self.side)  # shown when an update is available
-        self.update_card.pack(side="bottom", fill="x", padx=10)
+        self.update_card = update_ui.UpdateCard(self.side.update_slot)  # shown when an update is available
+        self.update_card.pack(fill="x")
 
     def rebuild_sidebar(self):
-        """Group the tabs under your site's categories, with Settings last."""
-        for w in self.side_rows.winfo_children():
-            w.destroy()
-        self._side_buttons, self._side_index = {}, []
+        """Your categories, folding, with Settings and the version card at the bottom."""
         lay = self.draft["layout"]
-        for g in categories.sidebar_model(lay, lay.get("hiddenSections", [])):
-            if g["label"] == "Settings":
-                tk.Frame(self.side_rows, bg="#2A2638", height=1).pack(fill="x", padx=6, pady=(10, 0))
-            tk.Label(self.side_rows, text=g["label"].upper(), bg=PANEL, fg="#8C88A3", font=("Segoe UI Semibold", 8),
-                     anchor="w").pack(fill="x", padx=12, pady=(10, 2))
-            if not g["rows"]:
-                tk.Label(self.side_rows, text="No sections yet", bg=PANEL, fg="#8C88A3", font=("Segoe UI", 9),
-                         anchor="w").pack(fill="x", padx=22, pady=2)
-                self._side_index.append((g["label"], "No sections yet"))
-                continue
-            for r in g["rows"]:
-                label = r["label"] + (" · hidden" if r["hidden"] else "")
-                if r["kind"] == "auto":
-                    tk.Label(self.side_rows, text=f"{r['label']} · automatic", bg=PANEL, fg="#8C88A3",
-                             font=("Segoe UI", 10), anchor="w").pack(fill="x", padx=22, pady=3)
-                    self._side_index.append((g["label"], f"{r['label']} · automatic"))
-                    continue
-                b = tk.Button(self.side_rows, text=label, anchor="w", relief="flat", bd=0, highlightthickness=0,
-                              padx=14, pady=4, font=("Segoe UI", 10), cursor="hand2",
-                              command=lambda t=r["tab"]: self.show_tab(t))
-                b.pack(fill="x", padx=0)
-                self._side_buttons[r["tab"]] = b
-                self._side_index.append((g["label"], label))
-        self._style_sidebar()
+        model = categories.sidebar_model(lay, lay.get("hiddenSections", []))
+        self._tool_count = len(self.draft["content"].get("tools", []))
+        self.side.render(model, getattr(self, "current_tab", None), self.sync.setdefault("sidebar_open", {}),
+                         {"Tools": self._tool_count})
 
-    def _style_sidebar(self):
-        for tab, b in self._side_buttons.items():
-            on = tab == self.current_tab
-            hidden = b.cget("text").endswith("· hidden")
-            b.configure(bg="#2A2340" if on else PANEL, fg="#FFFFFF" if on else (MUTED if hidden else "#CFCCE0"),
-                        activebackground="#2A2340", activeforeground="#FFFFFF",
-                        font=("Segoe UI Semibold", 10) if on else ("Segoe UI", 10))
+    def _sidebar_toggled(self, gid: str, is_open: bool):
+        self.sync.setdefault("sidebar_open", {})[gid] = is_open
+        self.save_state()
 
     def sidebar_rows(self) -> list[tuple[str, str]]:
-        return list(self._side_index)
+        return self.side.rows()
 
     def show_tab(self, name: str):
         self.current_tab = name
         self.nb.select(self.tabs[name])
-        self._style_sidebar()
+        self.side.set_current(name)
 
     # ---------------------------------------------------------------- activity panel
     def _build_activity(self, parent):
@@ -1305,12 +1743,11 @@ class Studio(tk.Tk):
         e.pack(side="left")
         e.bind("<Return>", lambda _e: self._add_tool_from_bar())
         ttk.Button(bar, text="+ Add tool", style="Accent.TButton", command=self._add_tool_from_bar).pack(side="left", padx=8)
+        ttk.Button(bar, text="Add many…", command=self.open_add_many).pack(side="left")
         self._tool_fetched: dict[int, str] = {}
-        self.tools_editor = ListEditor(f, self, ["content", "tools"],
-                                       [("url", "Link", "text"), ("name", "Name", "text"), ("note", "Note (optional)", "text")],
-                                       "name", lambda: {"name": "", "url": "", "icon": "", "note": ""}, extra=self._tool_extras)
+        self.tools_editor = ToolsEditor(f, self, extra=self._tool_extras)
         self.tools_editor.pack(fill="both", expand=True)
-        self.tools_editor.lb.bind("<<ListboxSelect>>", lambda e: self._update_tool_preview(), add="+")
+        self.tools_editor.tree.bind("<<TreeviewSelect>>", lambda e: self._update_tool_preview(), add="+")
         self._update_tool_preview()
 
     def _tool_extras(self, editor: ListEditor, row: int):
@@ -1321,7 +1758,7 @@ class Studio(tk.Tk):
         self.tool_icon_lbl.pack(side="left")
         right = ttk.Frame(box, style="Panel.TFrame")
         right.pack(side="left", padx=14)
-        self.tool_info_lbl = ttk.Label(right, text="", style="Panel.TLabel")
+        self.tool_info_lbl = ttk.Label(right, text="", style="Panel.TLabel", wraplength=150, justify="left")
         self.tool_info_lbl.pack(anchor="w")
         btns = ttk.Frame(right, style="Panel.TFrame")
         btns.pack(anchor="w", pady=(8, 0))
@@ -1349,16 +1786,23 @@ class Studio(tk.Tk):
         path = tool_icons.local_path(self.tool_media_dir(), tool.get("icon", ""))
         self._tool_img = None
         if path and path.exists():
-            ext = path.suffix[1:]
-            if ext in ("png", "gif"):
+            if path.suffix.lower() != ".svg":
                 try:
-                    img = tk.PhotoImage(master=self, file=str(path))
-                    self._tool_img = img.subsample(max(1, -(-max(img.width(), img.height()) // 64)))
-                except tk.TclError:
+                    from PIL import Image, ImageTk
+                    with Image.open(path) as im:
+                        if im.format == "ICO":
+                            im = im.ico.getimage(max(im.ico.sizes(), key=lambda s: s[0] * s[1]))
+                        im = im.convert("RGBA")
+                        im.thumbnail((64, 64), Image.LANCZOS)
+                        self._tool_img = ImageTk.PhotoImage(im, master=self)
+                except Exception:
                     self._tool_img = None
-            info = f"{ext.upper()} icon · {max(1, path.stat().st_size // 1024)} KB"
+            try:
+                info = tool_icons.icon_info(path)
+            except Exception:
+                info = f"{path.suffix[1:].upper()} icon"
         else:
-            info = "No icon yet. The site shows the first letter of the name instead."
+            info = "No icon yet. The site shows the name's first letter."
         letter = (tool.get("name") or "?")[:1].upper()
         if self._tool_img:
             self.tool_icon_lbl.configure(image=self._tool_img, text="", width=64, height=64)
@@ -1372,12 +1816,30 @@ class Studio(tk.Tk):
             self.tool_url_var.set("")
             self.add_tool(url)
 
+    def open_add_many(self):
+        d = getattr(self, "add_many_dialog", None)
+        if d is not None and d.winfo_exists():
+            return d.lift()
+        self.add_many_dialog = AddManyDialog(self)
+
+    def add_many(self, rows: list[dict]) -> list[dict]:
+        """Add the previewed tools, then fetch their icons in the background."""
+        added = bulk.apply(rows, self.draft["content"])
+        if added:
+            self.mark_dirty()
+            self._refresh_tools()
+            self.log(f"Added {len(added)} tools from Add many")
+            self.icon_queue.add(added)
+        return added
+
     def add_tool(self, url: str, name: str = "", note: str = "") -> dict:
         url = url.strip()
         tool = {"name": name.strip() or tool_icons._host(url), "url": url, "icon": "", "note": note}
-        self.draft["content"].setdefault("tools", []).insert(0, tool)
-        if getattr(self, "tools_editor", None):
-            self.tools_editor.index = 0
+        ed = getattr(self, "tools_editor", None)
+        toolgroups.set_tool_group(tool, ed.current_group() if ed is not None and ed.winfo_exists() else None)
+        at = toolgroups.insert_tool(self.draft["content"], tool)
+        if ed is not None:
+            ed.index, ed.sel_group = at, None
         self.mark_dirty()
         self._refresh_tools()
         self.fetch_tool_icon(tool, auto_name=not name.strip())
@@ -1402,7 +1864,7 @@ class Studio(tk.Tk):
         self._tool_fetched[id(tool)] = url
 
         def go():
-            name, data, ext = tool_icons.fetch_icon(url, timeout=10)
+            name, data, ext, _size = tool_icons.fetch_icon(url, timeout=10)
             slug = tool_icons.slug_for(name if (auto_name or not tool.get("name")) and name else tool.get("name", ""), url)
             return name, tool_icons.store_icon(media, slug, data, ext)
 
@@ -1429,6 +1891,10 @@ class Studio(tk.Tk):
             return messagebox.showerror(APP, "That file isn't a PNG, ICO, SVG, JPG, WebP or GIF image.")
         if len(data) > tool_icons.MAX_ICON:
             return messagebox.showerror(APP, "That icon is over 512 KB. Pick a smaller one (256×256 is plenty).")
+        try:
+            data, ext, _size = tool_icons.to_png(data, ext)
+        except tool_icons.IconError as e:
+            return messagebox.showerror(APP, str(e))
         slug = tool_icons.slug_for(tool.get("name", ""), tool.get("url", ""))
         tool["icon"] = tool_icons.store_icon(self.tool_media_dir(), slug, data, ext)
         self.mark_dirty()
@@ -1463,17 +1929,76 @@ class Studio(tk.Tk):
             categories.rename_category(self.draft["layout"], cid, label)
             self._after_layout_change()
 
-    def cat_delete(self, cid: str, confirm: bool = True):
+    def cat_delete(self, cid: str):
+        """Delete a category, after asking where its sections go (another category, or off the site)."""
         lay = self.draft["layout"]
         cat = next(x for x in lay["categories"] if x["id"] == cid)
         if len(lay["categories"]) <= 1:
-            return self.flash("Keep at least one category.", "info")
-        first = next(x for x in lay["categories"] if x["id"] != cid)
-        if confirm and not messagebox.askyesno(APP, f"Delete the “{cat['label']}” category?\n\n"
-                                                    f"Its sections move to “{first['label']}”."):
+            return messagebox.showinfo(APP, "Keep at least one category")
+        dest = self._ask_delete_dest(cat)
+        if dest is False:
             return
-        categories.delete_category(lay, cid)
+        try:
+            categories.delete_category(lay, cid, dest)
+        except ValueError as e:
+            return messagebox.showinfo(APP, str(e))
         self._after_layout_change()
+
+    def _ask_delete_dest(self, cat: dict):
+        """Category id for the deleted category's sections, None for off the site, False when you cancel."""
+        others = [x for x in self.draft["layout"]["categories"] if x["id"] != cat["id"]]
+        if not cat["sections"]:
+            return None if messagebox.askyesno(APP, f"Delete the empty “{cat['label']}” category?", parent=self) else False
+        win = tk.Toplevel(self, bg=PANEL, padx=20, pady=18)
+        win.title("Delete category")
+        win.transient(self)
+        n = len(cat["sections"])
+        tk.Label(win, text=f"Delete “{cat['label']}”? Where should its {n} section{'s' if n != 1 else ''} go?",
+                 bg=PANEL, fg=TEXT, font=("Segoe UI", 10)).pack(anchor="w")
+        names = [x["label"] for x in others] + ["Not on the site (keep them in Studio)"]
+        cb = ttk.Combobox(win, state="readonly", values=names, width=40)
+        cb.current(0)
+        cb.pack(anchor="w", pady=(10, 14))
+        result = {"v": False}
+
+        def ok():
+            i = cb.current()
+            result["v"] = others[i]["id"] if i < len(others) else None
+            win.destroy()
+        bar = tk.Frame(win, bg=PANEL)
+        bar.pack(fill="x")
+        ttk.Button(bar, text="Delete category", style="Accent.TButton", command=ok).pack(side="right")
+        ttk.Button(bar, text="Cancel", command=win.destroy).pack(side="right", padx=8)
+        win.grab_set()
+        self.wait_window(win)
+        return result["v"]
+
+    def cat_take_off(self, sid: str):
+        categories.take_off_site(self.draft["layout"], sid)
+        self._after_layout_change()
+
+    def cat_add_section(self, sid: str, cid: str):
+        categories.add_section(self.draft["layout"], sid, cid)
+        self._after_layout_change()
+
+    def cat_set_hidden(self, cid: str, hidden: bool):
+        try:
+            categories.set_category_hidden(self.draft["layout"], cid, hidden)
+        except ValueError as e:
+            return messagebox.showinfo(APP, str(e))
+        self._after_layout_change()
+
+    def cat_add_choices(self, cid: str) -> list[tuple[str, str | None]]:
+        """(section, category it's in now) for + Add section: off-site sections first, then the others."""
+        lay = self.draft["layout"]
+        out: list[tuple[str, str | None]] = [(sid, None) for sid in categories.off_site(lay)]
+        for cat in lay["categories"]:
+            if cat["id"] != cid:
+                out += [(sid, cat["label"]) for sid in cat["sections"]]
+        return out
+
+    def cat_menu_labels(self) -> list[str]:
+        return categories.site_menu(self.draft["layout"])
 
     def cat_move(self, cid: str, delta: int):
         categories.move_category(self.draft["layout"], cid, delta)
@@ -1500,61 +2025,159 @@ class Studio(tk.Tk):
             hs.remove(sid)
         self._after_layout_change()
 
+    @staticmethod
+    def _section_name(sid: str) -> str:
+        return categories.SECTION_TAB.get(sid) or categories.AUTOMATIC.get(sid) or SECTION_NAMES.get(sid, sid)
+
+    def _menu(self, parent, text: str, **kw) -> tuple[tk.Menubutton, tk.Menu]:
+        mb = tk.Menubutton(parent, text=text, bg=kw.pop("bg", FIELD), fg=kw.pop("fg", TEXT), relief="flat", bd=0,
+                           padx=10, pady=4, activebackground="#2A2638", activeforeground=TEXT, cursor="hand2", **kw)
+        m = tk.Menu(mb, tearoff=False, bg=PANEL, fg=TEXT, activebackground=PRIMARY, activeforeground="#FFFFFF")
+        mb.configure(menu=m)
+        return mb, m
+
     def _categories_tab(self, f):
         for w in f.winfo_children():
             w.destroy()
         lay = self.draft["layout"]
-        ttk.Label(f, text="Categories group your sections in the site's menu and in this sidebar. "
-                          "Each category shows only its own sections on the page.",
-                  style="Muted.TLabel", wraplength=760).pack(anchor="w", pady=(0, 10))
+        intro = ttk.Label(f, text="Each category is its own page on drayspo.com and a pill in the site's menu. Every section "
+                                  "sits in one category, or under Not on the site if you take it off. Taking a section off "
+                                  "never deletes what you wrote: its tab stays in Studio.",
+                          style="Muted.TLabel", wraplength=700, justify="left")
+        intro.pack(anchor="w", fill="x", pady=(0, 10))
+        intro.bind("<Configure>", lambda e: intro.configure(wraplength=max(300, e.width - 10)))
+        strip = tk.Frame(f, bg=FIELD, padx=14, pady=10)
+        strip.pack(fill="x", pady=(0, 6))
+        tk.Label(strip, text="SITE MENU", bg=FIELD, fg="#8C88A3", font=("Segoe UI Semibold", 8)).pack(side="left", padx=(0, 12))
+        for label in categories.site_menu(lay):
+            tk.Label(strip, text=label, bg="#2A2638", fg="#CFCCE0", font=("Segoe UI Semibold", 9), padx=12, pady=4).pack(side="left", padx=3)
+        ttk.Label(f, text="That's what visitors see. Hidden and empty categories are left out.",
+                  style="Muted.TLabel").pack(anchor="w", pady=(0, 12))
+
         canvas = tk.Canvas(f, bg=BG, highlightthickness=0)
         bar = ttk.Scrollbar(f, orient="vertical", command=canvas.yview)
-        inner = ttk.Frame(canvas)
-        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.create_window((0, 0), window=inner, anchor="nw")
+        inner = tk.Frame(canvas, bg=BG)
+        win = canvas.create_window((0, 0), window=inner, anchor="nw")
         canvas.configure(yscrollcommand=bar.set)
         bar.pack(side="right", fill="y")
         canvas.pack(side="left", fill="both", expand=True)
         wheel = lambda e: canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
         canvas.bind("<Enter>", lambda e: canvas.bind_all("<MouseWheel>", wheel))
         canvas.bind("<Leave>", lambda e: canvas.unbind_all("<MouseWheel>"))
+
         cats = lay["categories"]
-        for ci, cat in enumerate(cats):
-            card = ttk.Frame(inner, style="Panel.TFrame", padding=14)
-            card.pack(fill="x", pady=(0, 10), padx=(0, 8))
-            head = ttk.Frame(card, style="Panel.TFrame")
-            head.pack(fill="x")
-            var = tk.StringVar(value=cat["label"])
-            e = ttk.Entry(head, textvariable=var, width=28)
-            e.pack(side="left")
-            commit = lambda _e=None, cid=cat["id"], var=var: var.get().strip() != next(
-                x for x in self.draft["layout"]["categories"] if x["id"] == cid)["label"] and self.cat_rename(cid, var.get())
-            e.bind("<Return>", commit)
-            e.bind("<FocusOut>", commit)
-            ttk.Label(head, text=f"#{cat['id']}", style="Panel.TLabel").pack(side="left", padx=10)
-            ttk.Button(head, text="Delete", command=lambda cid=cat["id"]: self.cat_delete(cid)).pack(side="right")
-            ttk.Button(head, text="↓", width=3, command=lambda cid=cat["id"]: self.cat_move(cid, 1)).pack(side="right", padx=4)
-            ttk.Button(head, text="↑", width=3, command=lambda cid=cat["id"]: self.cat_move(cid, -1)).pack(side="right")
-            if not cat["sections"]:
-                ttk.Label(card, text="No sections yet. Use “Move to…” on a section in another category.",
-                          style="Panel.TLabel").pack(anchor="w", pady=(10, 0))
-            for sid in cat["sections"]:
-                r = ttk.Frame(card, style="Panel.TFrame")
-                r.pack(fill="x", pady=(8, 0))
-                shown = tk.BooleanVar(value=sid not in lay["hiddenSections"])
-                ttk.Checkbutton(r, text=SECTION_NAMES.get(sid, sid), variable=shown, width=18,
-                                command=lambda sid=sid, v=shown: self.cat_toggle_hidden(sid, not v.get())).pack(side="left")
-                ttk.Button(r, text="↑", width=3, command=lambda sid=sid: self.cat_section_step(sid, -1)).pack(side="left", padx=4)
-                ttk.Button(r, text="↓", width=3, command=lambda sid=sid: self.cat_section_step(sid, 1)).pack(side="left")
-                mb = tk.Menubutton(r, text="Move to…", bg=FIELD, fg=TEXT, relief="flat", bd=0, padx=10, pady=4,
-                                   activebackground="#2A2638", activeforeground=TEXT)
-                m = tk.Menu(mb, tearoff=False, bg=PANEL, fg=TEXT, activebackground=PRIMARY, activeforeground="#FFFFFF")
-                for other in cats:
-                    if other["id"] != cat["id"]:
-                        m.add_command(label=other["label"], command=lambda sid=sid, cid=other["id"]: self.cat_move_section(sid, cid))
-                mb.configure(menu=m)
-                mb.pack(side="left", padx=10)
-        ttk.Button(inner, text="+ New category", style="Accent.TButton", command=self.cat_add).pack(anchor="w", pady=(4, 0))
+        cards = [self._category_card(inner, cat, i, len(cats)) for i, cat in enumerate(cats)]
+        cards.append(self._off_site_card(inner))
+        add = ttk.Button(inner, text="+ New category", style="Accent.TButton", command=self.cat_add)
+
+        def reflow(_e=None):
+            width = max(canvas.winfo_width(), 300)
+            ncol = max(1, width // 270)
+            for i, card in enumerate(cards):
+                card.grid(row=i // ncol, column=i % ncol, sticky="nsew", padx=(0, 12), pady=(0, 12))
+            for col in range(ncol):
+                inner.columnconfigure(col, weight=1, uniform="cat")
+            add.grid(row=len(cards) // ncol + 1, column=0, sticky="w", pady=(4, 12))
+            canvas.itemconfigure(win, width=width)
+            canvas.configure(scrollregion=canvas.bbox("all"))
+        canvas.bind("<Configure>", reflow)
+        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        reflow()
+
+    def _category_card(self, parent, cat: dict, i: int, n: int) -> tk.Frame:
+        lay = self.draft["layout"]
+        hidden = bool(cat.get("hidden"))
+        card = tk.Frame(parent, bg=FIELD, padx=12, pady=12, highlightthickness=1, highlightbackground="#262236")
+        head = tk.Frame(card, bg=FIELD)
+        head.pack(fill="x", pady=(0, 8))
+        names = tk.Frame(head, bg=FIELD)
+        names.pack(side="left", fill="x", expand=True)
+        tk.Label(names, text=cat["label"], bg=FIELD, fg=MUTED if hidden else "#FFFFFF", font=("Segoe UI Semibold", 11),
+                 anchor="w").pack(fill="x")
+        tk.Label(names, text=f"drayspo.com/#{cat['id']}", bg=FIELD, fg="#8C88A3", font=("Segoe UI", 9), anchor="w").pack(fill="x")
+        mb, m = self._menu(head, "⋯", bg="#262236")
+        m.add_command(label="Rename…", command=lambda: self._rename_category(cat))
+        m.add_command(label="Show on the site" if hidden else "Hide from the site",
+                      command=lambda: self.cat_set_hidden(cat["id"], not hidden))
+        if i > 0:
+            m.add_command(label="Move left", command=lambda: self.cat_move(cat["id"], -1))
+        if i < n - 1:
+            m.add_command(label="Move right", command=lambda: self.cat_move(cat["id"], 1))
+        m.add_separator()
+        m.add_command(label="Delete…", command=lambda: self.cat_delete(cat["id"]))
+        mb.pack(side="right")
+        if hidden:
+            tk.Label(head, text="HIDDEN", bg="#2A2638", fg="#CFCCE0", font=("Segoe UI Semibold", 7), padx=6, pady=2).pack(side="right", padx=6)
+        for j, sid in enumerate(cat["sections"]):
+            self._section_row(card, cat, sid, j, len(cat["sections"]), sid in lay["hiddenSections"])
+        if not cat["sections"]:
+            tk.Label(card, text="Empty. Add a section to show this category on the site.", bg=FIELD, fg=MUTED,
+                     font=("Segoe UI", 9), wraplength=210, justify="left", anchor="w").pack(fill="x", pady=(0, 6))
+        mb, m = self._menu(card, "+ Add section", fg="#C4B5FD", bg=FIELD)
+        choices = self.cat_add_choices(cat["id"])
+        off = [sid for sid, frm in choices if frm is None]
+        if off:
+            m.add_command(label="Not on the site", state="disabled")
+            for sid in off:
+                m.add_command(label=f"   {self._section_name(sid)}", command=lambda sid=sid: self.cat_add_section(sid, cat["id"]))
+        moving = [(sid, frm) for sid, frm in choices if frm is not None]
+        if moving:
+            m.add_command(label="Move from another category", state="disabled")
+            for sid, frm in moving:
+                m.add_command(label=f"   {self._section_name(sid)}  ({frm})",
+                              command=lambda sid=sid: self.cat_add_section(sid, cat["id"]))
+        mb.pack(fill="x", pady=(6, 0))
+        return card
+
+    def _section_row(self, card, cat: dict, sid: str, j: int, n: int, hidden: bool):
+        r = tk.Frame(card, bg=PANEL, padx=10, pady=5)
+        r.pack(fill="x", pady=2)
+        tk.Label(r, text=self._section_name(sid), bg=PANEL, fg=MUTED if hidden else TEXT, font=("Segoe UI", 10),
+                 anchor="w").pack(side="left", fill="x", expand=True)
+        if sid in categories.AUTOMATIC:
+            tk.Label(r, text="AUTO", bg="#12303A", fg="#7DD3FC", font=("Segoe UI Semibold", 7), padx=5).pack(side="left", padx=4)
+        tk.Button(r, text="● Hidden" if hidden else "● Shown", relief="flat", bd=0, highlightthickness=0, padx=8, pady=1,
+                  cursor="hand2",
+                  bg="#2A2638" if hidden else "#12352A", fg="#CFCCE0" if hidden else "#6EE7B7",
+                  activebackground="#2A2638", font=("Segoe UI Semibold", 8),
+                  command=lambda: self.cat_toggle_hidden(sid, not hidden)).pack(side="left", padx=4)
+        mb, m = self._menu(r, "⋯", bg=PANEL, fg=MUTED)
+        if j > 0:
+            m.add_command(label="Move up", command=lambda: self.cat_section_step(sid, -1))
+        if j < n - 1:
+            m.add_command(label="Move down", command=lambda: self.cat_section_step(sid, 1))
+        to = tk.Menu(m, tearoff=False, bg=PANEL, fg=TEXT, activebackground=PRIMARY, activeforeground="#FFFFFF")
+        for other in self.draft["layout"]["categories"]:
+            if other["id"] != cat["id"]:
+                to.add_command(label=other["label"], command=lambda cid=other["id"]: self.cat_move_section(sid, cid))
+        m.add_cascade(label="Move to", menu=to)
+        m.add_separator()
+        m.add_command(label="Take off the site", command=lambda: self.cat_take_off(sid))
+        mb.pack(side="left")
+
+    def _off_site_card(self, parent) -> tk.Frame:
+        card = tk.Frame(parent, bg=FIELD, padx=12, pady=12, highlightthickness=1, highlightbackground="#3A3550")
+        tk.Label(card, text="Not on the site", bg=FIELD, fg="#FFFFFF", font=("Segoe UI Semibold", 11), anchor="w").pack(fill="x")
+        tk.Label(card, text="Kept in Studio, not shown anywhere", bg=FIELD, fg="#8C88A3", font=("Segoe UI", 9),
+                 anchor="w").pack(fill="x", pady=(0, 8))
+        off = categories.off_site(self.draft["layout"])
+        for sid in off:
+            r = tk.Frame(card, bg=PANEL, padx=10, pady=5)
+            r.pack(fill="x", pady=2)
+            tk.Label(r, text=self._section_name(sid), bg=PANEL, fg=MUTED, font=("Segoe UI", 10), anchor="w").pack(side="left", fill="x", expand=True)
+            mb, m = self._menu(r, "Add to ▾", bg="#262236", fg="#C4B5FD")
+            for cat in self.draft["layout"]["categories"]:
+                m.add_command(label=cat["label"], command=lambda sid=sid, cid=cat["id"]: self.cat_add_section(sid, cid))
+            mb.pack(side="left")
+        if not off:
+            tk.Label(card, text="Sections you take off land here.", bg=FIELD, fg=MUTED, font=("Segoe UI", 9),
+                     anchor="w").pack(fill="x")
+        return card
+
+    def _rename_category(self, cat: dict):
+        label = simpledialog.askstring(APP, "New name for the category", initialvalue=cat["label"], parent=self)
+        if label and label.strip():
+            self.cat_rename(cat["id"], label)
 
     def place_new_sections(self, target: dict, new_sections: list[str], site_default: dict | None, ask=None):
         """Put sections the site just gained into a category you pick, shown or hidden."""
@@ -1866,11 +2489,13 @@ class Studio(tk.Tk):
         self.available_update = found
         if not found:
             self.bottom_update_lbl.configure(text="Studio is up to date.")
+            self.side.set_status("up to date", "#34D399")
             self.update_card.hide()
             if tid:
                 self.task_done(tid, f"Studio is up to date (v{STUDIO_VERSION})")
             return
         self.bottom_update_lbl.configure(text=f"Version {found.version} is available.")
+        self.side.set_status(f"v{found.version} is available", PRIMARY)
         self.update_card.show_available(found.version, self.open_update_dialog, self.open_update_dialog)
         if tid:
             self.task_done(tid, f"v{found.version} is available")
@@ -1984,6 +2609,8 @@ class Studio(tk.Tk):
     def mark_dirty(self):
         save_json(DRAFT_FILE, self.draft)
         self.update_status()
+        if getattr(self, "side", None) is not None and len(self.draft["content"].get("tools", [])) != getattr(self, "_tool_count", None):
+            self.rebuild_sidebar()  # keeps the Tools count in the sidebar right
 
     def update_status(self):
         fp = fingerprint(self.draft)
@@ -2275,6 +2902,9 @@ class Studio(tk.Tk):
     def push_draft(self):
         if not self.gh:
             return messagebox.showinfo(APP, "Connect to GitHub first.")
+        if self.icon_queue.busy:
+            self.flash("Waiting for icons… Your draft is saved to GitHub as soon as they're in.", "info")
+            return self.icon_queue.wait_then(self.push_draft)
         s, data = self.settings, copy.deepcopy(self.draft)
         f = self.photo_file()
         photo = (f.name, f.read_bytes()) if f and f.exists() else None
@@ -2323,6 +2953,9 @@ class Studio(tk.Tk):
         """Suggest the next site version, let you confirm it, then publish."""
         if not self.gh:
             return messagebox.showinfo(APP, "Connect to GitHub first.")
+        if self.icon_queue.busy:
+            self.flash("Waiting for icons… Publish opens as soon as they're in.", "info")
+            return self.icon_queue.wait_then(self.publish)
         self.run_bg("Checking the last release", self._suggest_version, self._open_publish_dialog, quiet=True)
 
     def _suggest_version(self) -> tuple[str | None, str, str]:
@@ -2335,10 +2968,10 @@ class Studio(tk.Tk):
             self.log(f"Couldn't check the last release: {e}")
             last = (self.draft.get("release") or {}).get("version")
             try:
-                ver = versioning.bump(last, "patch") if last else "1.0.0"
+                ver = versioning.bump(last, "minor") if last else "1.0"
             except ValueError:
-                last, ver = None, "1.0.0"
-            reason = "Couldn't check GitHub, so this is a patch bump"
+                last, ver = None, "1.0"
+            reason = "Couldn't check GitHub, so this is the next number after your last release"
         return last, ver, reason
 
     def _open_publish_dialog(self, res):
@@ -2590,6 +3223,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             import ctypes
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Drayspo.Studio")
+            # Held while Studio runs, so the installer (AppMutex=DrayspoStudioRunning) asks you to close Studio first.
+            globals()["_INSTALL_MUTEX"] = ctypes.windll.kernel32.CreateMutexW(None, False, "DrayspoStudioRunning")
         except Exception:
             pass
     try:

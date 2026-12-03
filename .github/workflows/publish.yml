@@ -79,8 +79,8 @@ jobs:
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           v=""
           if [ -f _content/content/live.json ]; then v=$(jq -r '.release.version // empty' _content/content/live.json); fi
-          if [ -n "$v" ] && ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::release.version in live.json must look like 1.2.3, got '$v'"; exit 1
+          if [ -n "$v" ] && ! [[ "$v" =~ ^[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::release.version in live.json must look like 1.2 (two numbers), got '$v'"; exit 1
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
