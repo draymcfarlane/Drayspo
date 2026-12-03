@@ -48,6 +48,11 @@ jobs:
       - name: Install dependencies
         run: bun install
 
+      # The site's own unit tests read src/config/default.json as the site's defaults,
+      # so they run before your published content replaces that file.
+      - name: Test
+        run: bun run test
+
       - name: Apply published content
         run: |
           if [ -f _content/content/live.json ]; then
@@ -78,9 +83,6 @@ jobs:
             echo "::error::release.version in live.json must look like 1.2.3, got '$v'"; exit 1
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
-
-      - name: Test
-        run: bun run test
 
       - name: Build
         run: |
