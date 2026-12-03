@@ -16,6 +16,7 @@ export function GooIndicator({ container, activeKey, motion, hidden = false, ins
   insetRef.current = inset;
   const frames = useRef<number[]>([]);
   const waits = useRef<number[]>([]);
+  const changedAt = useRef(0);
 
   // The droplet sits inside the container's padding box, so measure both rects
   // (fractional) instead of integer offset* values, and shrink it by `inset` on
@@ -46,6 +47,7 @@ export function GooIndicator({ container, activeKey, motion, hidden = false, ins
   const placed = useRef(false);
   useLayoutEffect(() => {
     if (!placed.current) { placed.current = true; snap(); return; }
+    changedAt.current = performance.now();
     setBox(measure());
   }, [activeKey]);
 
@@ -63,7 +65,12 @@ export function GooIndicator({ container, activeKey, motion, hidden = false, ins
         return;
       }
       let first = true;
-      ro = new ResizeObserver(() => { if (first) { first = false; return; } snap(); });
+      ro = new ResizeObserver(() => {
+        if (first) { first = false; return; }
+        // A key change can also resize the container; re-measure without cutting the travel short.
+        if (performance.now() - changedAt.current < 900) setBox(measure());
+        else snap();
+      });
       ro.observe(c);
       c.querySelectorAll("[data-goo-key]").forEach((n) => ro?.observe(n));
       document.fonts?.ready.then(() => { if (alive) snap(); });

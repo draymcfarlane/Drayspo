@@ -9,12 +9,24 @@ export const SECTION_IDS = [
   "experience",
   "projects",
   "github",
+  "tools",
   "music",
   "thoughts",
   "skills",
   "contact",
 ] as const;
 const section = z.enum(SECTION_IDS);
+// Section id type shared by the schema and its helpers.
+export type SectionId = (typeof SECTION_IDS)[number];
+// A named group of sections shown together as one view.
+export type Category = { id: string; label: string; sections: SectionId[] };
+// Grouping used when a config does not define its own categories.
+export const DEFAULT_CATEGORIES: Category[] = [
+  { id: "home", label: "Home", sections: ["hero", "about", "experience", "skills"] },
+  { id: "work", label: "Work", sections: ["projects", "github", "tools"] },
+  { id: "personal", label: "Personal", sections: ["music", "thoughts"] },
+  { id: "contact", label: "Contact", sections: ["contact"] },
+];
 
 // Schema for the site config; optional fields keep older configs valid.
 export const configSchema = z.object({
@@ -31,7 +43,13 @@ export const configSchema = z.object({
     enableCursorEffects: z.boolean(),
     enableParallax: z.boolean(),
   }),
-  layout: z.object({ sectionOrder: z.array(section), hiddenSections: z.array(section) }),
+  layout: z.object({
+    sectionOrder: z.array(section),
+    hiddenSections: z.array(section),
+    categories: z
+      .array(z.object({ id: z.string(), label: z.string(), sections: z.array(section) }))
+      .default(DEFAULT_CATEGORIES),
+  }),
   content: z.object({
     name: z.string(),
     title: z.string(),
@@ -84,6 +102,16 @@ export const configSchema = z.object({
         }),
       )
       .default([]),
+    tools: z
+      .array(
+        z.object({
+          name: z.string(),
+          url: z.string(),
+          icon: z.string().optional(),
+          note: z.string().optional(),
+        }),
+      )
+      .default([]),
     location: z.string(),
     email: z.string(),
     links: z.array(z.object({ label: z.string(), url: z.string() })),
@@ -109,11 +137,13 @@ export const configSchema = z.object({
     skills: z.array(z.object({ category: z.string(), items: z.array(z.string()) })),
   }),
   polling: z.object({ intervalSeconds: z.number().min(5).max(3600) }),
+  release: z
+    .object({ version: z.string(), date: z.string(), notes: z.string().optional() })
+    .optional(),
 });
 
 // Parsed site config type.
 export type SiteConfig = z.infer<typeof configSchema>;
-export type SectionId = (typeof SECTION_IDS)[number];
 
 // Resolves the ordered list of enabled sections.
 export function visibleSections(c: SiteConfig): SectionId[] {
@@ -123,6 +153,25 @@ export function visibleSections(c: SiteConfig): SectionId[] {
     seen.add(s);
     return true;
   });
+}
+
+// Groups the visible sections into categories, each section appearing exactly once.
+export function resolveCategories(c: SiteConfig): Category[] {
+  const visible = visibleSections(c);
+  const configured = c.layout.categories.length > 0 ? c.layout.categories : [{ id: "home", label: "Home", sections: [] }];
+  const placed = new Set<SectionId>();
+  const groups: Category[] = configured.map((category) => ({
+    id: category.id,
+    label: category.label,
+    sections: category.sections.filter((s) => {
+      if (placed.has(s) || !visible.includes(s)) return false;
+      placed.add(s);
+      return true;
+    }),
+  }));
+  const unassigned = visible.filter((s) => !placed.has(s));
+  groups[0]?.sections.push(...unassigned);
+  return groups.filter((g) => g.sections.length > 0);
 }
 
 // Finds the resume link among the configured contact links.

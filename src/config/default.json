@@ -28,12 +28,19 @@
       "experience",
       "projects",
       "github",
+      "tools",
       "music",
       "thoughts",
       "skills",
       "contact"
     ],
-    "hiddenSections": []
+    "hiddenSections": [],
+    "categories": [
+      { "id": "home", "label": "Home", "sections": ["hero", "about", "experience", "skills"] },
+      { "id": "work", "label": "Work", "sections": ["projects", "github", "tools"] },
+      { "id": "personal", "label": "Personal", "sections": ["music", "thoughts"] },
+      { "id": "contact", "label": "Contact", "sections": ["contact"] }
+    ]
   },
   "content": {
     "name": "Dray McFarlane",
@@ -47,6 +54,7 @@
     "holo": { "photoUrl": "/dray-profile.png", "cutout": false, "label": "Drayspo · ID", "stamp": "KY · 2025", "credential": "BSc CS · CAPM" },
     "music": { "playlistUrl": "", "playlistName": "", "nowPlayingUrl": "", "nowPlaying": null },
     "thoughts": [],
+    "tools": [],
     "email": "draymcfarlane345@gmail.com",
     "links": [
       {

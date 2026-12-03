@@ -80,7 +80,7 @@ export function measurePerf() {
 
 /** Pause looping animations inside sections that are off screen. */
 export function pauseOffscreen(): () => void {
-  const els = Array.from(document.querySelectorAll<HTMLElement>("main > section, .side-nav"));
+  const els = Array.from(document.querySelectorAll<HTMLElement>("main section[id], .side-nav"));
   if (!("IntersectionObserver" in window)) return () => {};
   const io = new IntersectionObserver(
     (entries) => {

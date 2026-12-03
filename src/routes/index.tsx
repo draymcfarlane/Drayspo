@@ -1,17 +1,20 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ConfigProvider, useConfig, defaultConfig } from "@/config/ConfigProvider";
-import { visibleSections, type SectionId } from "@/config/schema";
+import { resolveCategories, type SectionId } from "@/config/schema";
 import { SideNav } from "@/components/SideNav";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { LiquidBackground } from "@/components/LiquidBackground";
-import { About, Contact, DebugPanel, Experience, GitHub, GooeyDefs, Hero, Projects, Skills } from "@/components/Sections";
+import { About, Contact, DebugPanel, Experience, GitHub, GooeyDefs, Hero, Projects, SiteFooter, Skills } from "@/components/Sections";
 import { IntroScreen } from "@/components/IntroScreen";
 import { markAppReady, useAppReady } from "@/lib/app-ready";
 import { initPerfMode, measurePerf, pauseOffscreen } from "@/lib/perf";
 import { resetToHome } from "@/lib/home-start";
 import { Music } from "@/components/MusicSection";
 import { Thoughts } from "@/components/ThoughtsSection";
+import { Tools } from "@/components/ToolsSection";
+import { resolveHash } from "@/lib/view-hash";
+import { scrollToTarget } from "@/lib/scroll-to";
 
 // Default copy used for route metadata.
 const c = defaultConfig.content;
@@ -37,15 +40,60 @@ export const Route = createFileRoute("/")({
 });
 
 // Maps each configurable section id to its component.
-const MAP: Record<SectionId, () => React.JSX.Element> = { hero: Hero, about: About, experience: Experience, projects: Projects, github: GitHub, music: Music, thoughts: Thoughts, skills: Skills, contact: Contact };
+const MAP: Record<SectionId, () => React.JSX.Element> = { hero: Hero, about: About, experience: Experience, projects: Projects, github: GitHub, tools: Tools, music: Music, thoughts: Thoughts, skills: Skills, contact: Contact };
+// How long the outgoing category view takes to dissolve before the next one mounts.
+const VIEW_FADE_MS = 240;
 
-// Renders the configured sections and owns the smooth-scroll controller.
+// Renders the active category view and owns the smooth-scroll controller.
 function Page() {
   const { config, intensity } = useConfig();
   const ready = useAppReady();
-  // A page load always opens on Home: no restored scroll position, no stale section hash.
+  const categories = useMemo(() => resolveCategories(config), [config]);
+  // The hash names the view; the counter makes a repeated hash still count as a navigation.
+  const [nav, setNav] = useState({ hash: "", n: 0 });
+  // A page load never resumes a previous scroll position.
   useLayoutEffect(() => { resetToHome(); }, []);
-  useEffect(() => { if (ready) resetToHome(); }, [ready]);
+  useLayoutEffect(() => {
+    const sync = () => setNav((s) => ({ hash: window.location.hash, n: s.n + 1 }));
+    sync();
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+  const view = useMemo(() => resolveHash(nav.hash, categories), [nav.hash, categories]);
+  const [shownId, setShownId] = useState(view.categoryId);
+  const [leaving, setLeaving] = useState(false);
+  const [entering, setEntering] = useState(false);
+  // Swap views instantly without motion, otherwise dissolve the old one first.
+  useLayoutEffect(() => {
+    if (view.categoryId === shownId) { setLeaving(false); return; }
+    if (!ready || intensity <= 0) { setEntering(false); setShownId(view.categoryId); return; }
+    setLeaving(true);
+    const timer = setTimeout(() => { setEntering(true); setShownId(view.categoryId); setLeaving(false); }, VIEW_FADE_MS);
+    return () => clearTimeout(timer);
+  }, [view.categoryId, shownId, ready, intensity]);
+  // Position the viewport for each navigation once the right view is mounted.
+  const opened = useRef(false);
+  const lastShown = useRef(shownId);
+  useEffect(() => {
+    if (!ready || view.categoryId !== shownId) return;
+    const switched = lastShown.current !== shownId;
+    lastShown.current = shownId;
+    const target = view.sectionId ? document.getElementById(view.sectionId) : null;
+    if (!opened.current) {
+      opened.current = true;
+      resetToHome();
+      if (target && !view.postId) scrollToTarget(target, false);
+    } else if (switched) scrollToTarget(target ?? 0, false);
+    else if (!view.postId) scrollToTarget(target ?? 0, intensity > 0);
+    if (!switched) return;
+    // New sections change the page height, so scroll-driven effects need fresh measurements.
+    const refresh = () => {
+      window.dispatchEvent(new Event("app:view-changed"));
+      void import("gsap/ScrollTrigger").then(({ ScrollTrigger }) => ScrollTrigger.refresh());
+    };
+    const timer = setTimeout(refresh, 400);
+    return () => clearTimeout(timer);
+  }, [ready, shownId, nav.n]);
   useLayoutEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
     const sync = () => document.documentElement.classList.toggle("lq-motion", intensity > 0 && !mq.matches);
@@ -56,12 +104,8 @@ function Page() {
   // Keep every browser smooth: remembered lite mode first, then pause off-screen loops
   // and measure real frame times once the entrance has played.
   useLayoutEffect(() => { initPerfMode(); }, []);
-  useEffect(() => {
-    if (!ready) return;
-    const stop = pauseOffscreen();
-    measurePerf();
-    return stop;
-  }, [ready]);
+  useEffect(() => { if (ready) measurePerf(); }, [ready]);
+  useEffect(() => (ready ? pauseOffscreen() : undefined), [ready, shownId]);
   const smooth = intensity > 0 && config.animation.enableParallax;
   useEffect(() => {
     if (!smooth) return;
@@ -72,14 +116,18 @@ function Page() {
       const { ScrollTrigger } = await import("gsap/ScrollTrigger");
       const l = new Lenis({ lerp: 0.1 });
       const scrollToSection = (event: Event) => {
-        if (!(event instanceof CustomEvent) || !(event.detail instanceof HTMLElement)) return;
+        if (!(event instanceof CustomEvent)) return;
+        const detail = event.detail as { target?: HTMLElement | number; immediate?: boolean } | null;
+        if (!detail || (typeof detail.target !== "number" && !(detail.target instanceof HTMLElement))) return;
         // Line measurement and loaded images can grow the page after setup.
         l.resize();
-        l.scrollTo(event.detail, { duration: 1.6 });
+        l.scrollTo(detail.target, detail.immediate ? { immediate: true, force: true } : { duration: typeof detail.target === "number" ? 1.1 : 1.6 });
       };
+      const viewChanged = () => l.resize();
       window.addEventListener("app:scroll-to-section", scrollToSection);
+      window.addEventListener("app:view-changed", viewChanged);
       const destroy = l.destroy.bind(l);
-      l.destroy = () => { window.removeEventListener("app:scroll-to-section", scrollToSection); destroy(); };
+      l.destroy = () => { window.removeEventListener("app:scroll-to-section", scrollToSection); window.removeEventListener("app:view-changed", viewChanged); destroy(); };
       l.on("scroll", ScrollTrigger.update);
       lenis = l;
       const loop = (t: number) => { l.raf(t); raf = requestAnimationFrame(loop); };
@@ -88,17 +136,21 @@ function Page() {
     return () => { cancelAnimationFrame(raf); lenis?.destroy(); };
   }, [smooth]);
 
+  const shown = categories.find((category) => category.id === shownId);
   return (
     <>
       {INTRO_ENABLED && <IntroScreen />}
       <GooeyDefs />
       <LiquidBackground />
       <a href="#main" className="skip-link">Skip to content</a>
-      <main id="main" className="relative z-10 mx-auto max-w-6xl px-5 md:px-10 overflow-x-clip">
-        {visibleSections(config).map((s) => { const C = MAP[s]; return <C key={s} />; })}
+      <main id="main" className="category-stage relative z-10 mx-auto max-w-6xl px-5 md:px-10 overflow-x-clip" data-leaving={leaving}>
+        <div key={shownId ?? "none"} className="category-view" data-enter={entering}>
+          {shown?.sections.map((s) => { const C = MAP[s]; return <C key={s} />; })}
+        </div>
       </main>
+      <SiteFooter />
       <ThemeToggle />
-      <SideNav />
+      <SideNav categories={categories} activeId={view.categoryId} shownId={shownId} />
       <DebugPanel />
     </>
   );

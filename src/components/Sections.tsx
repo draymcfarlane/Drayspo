@@ -1,4 +1,5 @@
 import { copyText } from "@/lib/copy-text";
+import { scrollToTarget } from "@/lib/scroll-to";
 import { LiquidBlock, LiquidDrop, LiquidGroup, LiquidLine, LiquidText } from "./Liquid";
 import { useAppReady } from "@/lib/app-ready";
 import { Button } from "@/components/ui/button";
@@ -75,17 +76,11 @@ export function Hero() {
       <LiquidGroup delay={440} className="mt-10 action-row">
         <LiquidDrop className="action-slot"><Button asChild variant="liquid" size="portfolio"><a href="#contact" onClick={(event) => {
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-          const contact = document.getElementById("contact");
-          if (!contact) return;
           event.preventDefault();
-          // Let the page's smooth-scroll controller handle anchors when active;
-          // starting a native scroll alongside it can cancel the animation.
-          if (document.documentElement.classList.contains("lenis")) {
-            window.dispatchEvent(new CustomEvent("app:scroll-to-section", { detail: contact }));
-          } else {
-            contact.scrollIntoView({ behavior: intensity > 0 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "auto", block: "start" });
-          }
-          window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#contact`);
+          // Contact may live in another category view; the hash then opens that view.
+          const contact = document.getElementById("contact");
+          if (contact) scrollToTarget(contact, intensity > 0);
+          else window.location.hash = "contact";
         }}><span>Get in touch</span><ArrowRight size={18} strokeWidth={2.25} aria-hidden="true" /></a></Button></LiquidDrop>
         {resume && <LiquidDrop index={1} className="action-slot"><ResumeButton url={resume.url} name={c.name} /></LiquidDrop>}
       </LiquidGroup>
@@ -277,8 +272,18 @@ export function Contact() {
           <li key={l.label}><a className="link inline-flex items-center gap-1" href={l.url} target="_blank" rel="noopener noreferrer">{l.label} <ArrowUpRight size={14} aria-hidden="true" /></a></li>
         ))}
       </ul>
-      <footer className="mt-24 text-sm text-muted-foreground">© {c.name}</footer>
     </Section>
+  );
+}
+
+// Site-wide footer shown under every category view.
+export function SiteFooter() {
+  const { config } = useConfig();
+  const release = config.release;
+  return (
+    <footer className="site-footer">
+      © {config.content.name}{release ? ` · v${release.version}` : ""}
+    </footer>
   );
 }
 

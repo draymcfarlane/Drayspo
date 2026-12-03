@@ -454,3 +454,41 @@ html:not(.lq-ready) body > :not(.intro-screen) { visibility: hidden; }
 [data-perf="lite"] :is(.holo-wave, .holo-sheen, .pill, .note-float, .holo-chip, .nav-bubble, .goo-indicator, .notebook-caret), [data-perf="lite"] .shimmer::after { animation: none !important; }
 [data-perf="lite"].lq-motion .lq-line > .lq-line-in { filter: none !important; }
 [data-perf="lite"].lq-motion .lq-drop { filter: none !important; }
+
+/* ---- Category views ---- */
+.category-stage { transition: opacity .22s ease, filter .22s ease, translate .22s ease; }
+.category-stage[data-leaving="true"] { opacity: 0; filter: blur(10px); translate: 0 10px; pointer-events: none; }
+.category-view { min-height: 100svh; }
+.category-view[data-enter="true"] { animation: view-in .55s cubic-bezier(.22,1,.36,1); }
+@keyframes view-in { from { opacity: 0; filter: blur(12px); translate: 0 -12px; scale: .985; } }
+[data-perf="lite"] .category-stage[data-leaving="true"] { filter: none; }
+[data-perf="lite"] .category-view[data-enter="true"] { animation-name: view-in-lite; }
+@keyframes view-in-lite { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .category-stage { transition: none; } .category-view[data-enter="true"] { animation: none; } }
+
+/* Section links listed under the active category pill. */
+.nav-sections { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: flex-end; gap: .1rem; padding: .4rem .85rem; border-radius: 14px; background: color-mix(in oklab, var(--card) 92%, transparent); background-clip: padding-box; box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-text) 10%, transparent); animation: nav-sections-in .35s cubic-bezier(.22,1,.36,1); }
+@keyframes nav-sections-in { from { opacity: 0; translate: 8px 0; } }
+.nav-section-link { display: block; padding: .18rem 0; font-size: .7rem; font-weight: 500; line-height: 1.2; text-align: right; color: var(--muted-foreground); transition: color .25s ease; }
+.nav-section-link:hover, .nav-section-link[data-active="true"] { color: var(--foreground); }
+.nav-section-link[data-active="true"] { font-weight: 700; }
+.nav-section-link:focus-visible { outline: 2px solid var(--c-primary); outline-offset: 2px; border-radius: 4px; }
+.side-nav[data-motion="false"] .nav-sections { animation: none; }
+@media (prefers-reduced-motion: reduce) { .nav-sections { animation: none; } }
+@media (width < 48rem) { .nav-section-link { font-size: .8rem; padding: .3rem 0; } }
+
+/* Tools grid: GitHub card glass with a compact row layout. */
+.tool-card { display: flex; align-items: center; gap: .9rem; height: 100%; padding: 1.1rem 1.2rem; transition: border-color .3s, background .3s; }
+.tool-card:hover, .tool-card:focus-visible { border-color: var(--accent); background: color-mix(in oklab, var(--c-accent) 8%, color-mix(in oklab, var(--card) 88%, transparent)); }
+.tool-icon, .tool-tile { flex: none; width: 48px; height: 48px; border-radius: 14px; }
+.tool-icon { object-fit: cover; }
+.tool-tile { display: grid; place-items: center; background: var(--c-primary); color: oklch(0.99 0 0); font-family: var(--font-heading); font-weight: 700; font-size: 1.35rem; }
+.tool-text { display: flex; flex-direction: column; gap: .15rem; min-width: 0; flex: 1 1 auto; }
+.tool-name { font-family: var(--font-heading); font-weight: 700; overflow-wrap: anywhere; }
+.tool-note { font-size: .8rem; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-arrow { flex: none; align-self: flex-start; color: var(--muted-foreground); transition: color .3s, translate .3s; }
+.tool-card:hover .tool-arrow { color: var(--accent); translate: 2px -2px; }
+
+/* Site-wide footer under every category view. */
+.site-footer { position: relative; z-index: 10; max-width: 72rem; margin-inline: auto; padding: 0 1.25rem 2.5rem; font-size: .875rem; color: var(--muted-foreground); }
+@media (width >= 48rem) { .site-footer { padding-inline: 2.5rem; } }

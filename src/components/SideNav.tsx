@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useConfig } from "@/config/ConfigProvider";
-import { visibleSections } from "@/config/schema";
+import type { Category } from "@/config/schema";
 import { GooIndicator } from "@/components/GooIndicator";
 import { useAppReady } from "@/lib/app-ready";
+import { scrollToTarget } from "@/lib/scroll-to";
 import { ChevronDown, Menu, X } from "lucide-react";
 
 // Display labels for each section id.
-const LABELS: Record<string, string> = { hero: "Home", about: "About", experience: "Experience", projects: "Projects", github: "GitHub", music: "Music", thoughts: "Thoughts", skills: "Skills", contact: "Contact" };
+const LABELS: Record<string, string> = { hero: "Home", about: "About", experience: "Experience", projects: "Projects", github: "GitHub", tools: "Tools", music: "Music", thoughts: "Thoughts", skills: "Skills", contact: "Contact" };
 
 // The burger only exists on mobile (< 48rem); tablet and above always show the nav.
 function useIsMobile() {
@@ -21,12 +22,16 @@ function useIsMobile() {
   return isMobile;
 }
 
-// Section navigation with scroll spy, a wave idle motion and a mobile-only menu.
-export function SideNav() {
+// Category navigation with section links, scroll spy, a wave idle motion and a mobile-only menu.
+export function SideNav({ categories, activeId, shownId }: { categories: readonly Category[]; activeId: string | null; shownId: string | null }) {
   const ready = useAppReady();
   const { config, intensity } = useConfig();
-  const ids = visibleSections(config);
-  const [active, setActive] = useState("hero");
+  const activeIndex = Math.max(0, categories.findIndex((c) => c.id === activeId));
+  // An empty Tools list renders no section, so it gets no link either.
+  const hasTools = config.content.tools.length > 0;
+  const links = (categories[activeIndex]?.sections ?? []).filter((id) => id !== "tools" || hasTools);
+  const linkKey = links.join();
+  const [spy, setSpy] = useState<string>(links[0] ?? "");
   const [pill, setPill] = useState({ top: 0, h: 0, o: 0 });
   const drag = useRef<{ y: number; s: number } | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -43,8 +48,8 @@ export function SideNav() {
       const o = Math.min(1, edge / 0.2);
       setPill({ h, top: max > 0 ? (window.scrollY / max) * (vh - h) : 0, o });
       // At the very bottom, the last section wins even if it's too short to reach the spy line.
-      const last = ids.at(-1);
-      if (window.scrollY + vh >= total - 8 && last) setActive(last);
+      const last = links.at(-1);
+      if (max > 0 && window.scrollY + vh >= total - 8 && last && document.getElementById(last)) setSpy(last);
     };
     let queued = 0;
     const onScroll = () => { if (!queued) queued = requestAnimationFrame(() => { queued = 0; update(); }); };
@@ -52,16 +57,17 @@ export function SideNav() {
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", update);
     return () => { window.removeEventListener("scroll", onScroll); cancelAnimationFrame(queued); window.removeEventListener("resize", update); };
-  }, [ids.join()]);
+  }, [linkKey, shownId]);
 
-  // Scroll spy: the section crossing a line ~40% down the viewport is active.
+  // Scroll spy: the section crossing a line ~40% down the viewport is current.
   useEffect(() => {
+    setSpy(links[0] ?? "");
     const io = new IntersectionObserver((entries) => {
-      for (const e of entries) if (e.isIntersecting) setActive(e.target.id);
+      for (const e of entries) if (e.isIntersecting) setSpy(e.target.id);
     }, { rootMargin: "-40% 0px -59% 0px" });
-    ids.forEach((id) => { const el = document.getElementById(id); if (el) io.observe(el); });
+    links.forEach((id) => { const el = document.getElementById(id); if (el) io.observe(el); });
     return () => io.disconnect();
-  }, [ids.join()]);
+  }, [linkKey, shownId]);
 
   const navRef = useRef<HTMLElement>(null);
   const isMobile = useIsMobile();
@@ -72,9 +78,24 @@ export function SideNav() {
     on();
     window.addEventListener("scroll", on, { passive: true });
     return () => window.removeEventListener("scroll", on);
-  }, []);
+  }, [shownId]);
 
-  const go = (id: string) => (e: React.MouseEvent) => { e.preventDefault(); if (isMobile) setOpen(false); document.getElementById(id)?.scrollIntoView({ behavior: intensity === 0 ? "auto" : "smooth" }); };
+  // A category pill changes the URL hash; the page listens and swaps the view.
+  const openCategory = (id: string) => (e: React.MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    if (window.location.hash === `#${id}`) scrollToTarget(0, intensity > 0);
+    else window.location.hash = id;
+  };
+  // A section link scrolls within the current view.
+  const go = (id: string) => (e: React.MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    if (isMobile) setOpen(false);
+    const el = document.getElementById(id);
+    if (el) scrollToTarget(el, intensity > 0);
+    else window.location.hash = id;
+  };
 
   return (
     <>
@@ -85,22 +106,37 @@ export function SideNav() {
         <span className="nav-burger-icon" data-shown={!open}><Menu aria-hidden="true" /></span>
         <span className="nav-burger-icon" data-shown={open}><X aria-hidden="true" /></span>
       </button>
-      {ids.length > 1 && (
-        <div className="scroll-cue md:hidden" data-hidden={!atTop} aria-hidden="true">
-          <ChevronDown aria-hidden="true" />
-        </div>
-      )}
+      <div className="scroll-cue md:hidden" data-hidden={!atTop} aria-hidden="true">
+        <ChevronDown aria-hidden="true" />
+      </div>
       <nav id="quick-links" ref={navRef} className="side-nav" aria-label="Quick links" data-motion={ready && intensity > 0} data-open={open} inert={isMobile && !open}>
-        <GooIndicator container={navRef} activeKey={active} motion={ready && intensity > 0} bobDelay={`${-Math.max(0, (ids as string[]).indexOf(active)) * 0.35}s`} />
-        {ids.map((id, i) => (
-          <a
-            key={id} data-goo-key={id} href={`#${id}`} onClick={go(id)} className="nav-bubble" data-active={active === id}
-            aria-current={active === id ? "location" : undefined}
-            style={{ ["--bob-delay" as string]: `${-i * 0.35}s` }}
-          >
-            {LABELS[id] ?? id}
-          </a>
-        ))}
+        <GooIndicator container={navRef} activeKey={categories[activeIndex]?.id ?? ""} motion={ready && intensity > 0} bobDelay={`${-activeIndex * 0.35}s`} />
+        {categories.map((category, i) => {
+          const active = i === activeIndex;
+          return (
+            <Fragment key={category.id}>
+              <a
+                data-goo-key={category.id} href={`#${category.id}`} onClick={openCategory(category.id)} className="nav-bubble" data-active={active}
+                aria-current={active ? "page" : undefined}
+                style={{ ["--bob-delay" as string]: `${-i * 0.35}s` }}
+              >
+                {category.label}
+              </a>
+              {/* A lone section would only repeat its category's name. */}
+              {active && links.length > 1 && (
+                <ul className="nav-sections" aria-label={`${category.label} sections`}>
+                  {links.map((id) => (
+                    <li key={id}>
+                      <a href={`#${id}`} onClick={go(id)} className="nav-section-link" data-active={spy === id} aria-current={spy === id ? "location" : undefined}>
+                        {LABELS[id] ?? id}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Fragment>
+          );
+        })}
       </nav>
       <div
         className="scroll-pill" aria-hidden="true" data-drag={dragging} data-hidden={dragging ? "false" : pill.o <= 0.01}

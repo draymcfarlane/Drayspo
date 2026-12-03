@@ -9,18 +9,18 @@ function visit(hash: string) {
   window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${hash}`);
 }
 
-describe("A page load starts on Home", () => {
+describe("A page load starts at the top of the view its hash names", () => {
   beforeEach(() => {
     scrollTo.mockClear();
     visit("");
   });
 
-  it("drops the stale section hash and parks the viewport at the top", () => {
-    visit("#contact");
+  it.each(["#work", "#contact", "#projects"])("keeps the %s hash and parks the viewport at the top", (hash) => {
+    visit(hash);
 
     resetToHome();
 
-    expect(window.location.hash).toBe("");
+    expect(window.location.hash).toBe(hash);
     expect(scrollTo).toHaveBeenCalledWith(0, 0);
   });
 
