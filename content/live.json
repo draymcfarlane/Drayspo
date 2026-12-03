@@ -74,7 +74,7 @@
   },
   "content": {
     "name": "Dray McFarlane",
-    "title": "Junior Software Developer",
+    "title": "Full Stack Developer",
     "tagline": "I build web and mobile apps, and I'm always learning and growing as a developer.",
     "location": "Cayman Islands",
     "email": "draymcfarlane345@gmail.com",
@@ -129,6 +129,48 @@
     ],
     "projects": [
       {
+        "name": "Drayspo",
+        "description": "This portfolio — a live, config-driven site with liquid animations.",
+        "tech": [
+          "TypeScript",
+          "Python",
+          "CSS",
+          "JavaScript"
+        ],
+        "url": "",
+        "repo": "https://github.com/draymcfarlane/Drayspo"
+      },
+      {
+        "name": "Caygo Driver",
+        "description": "The driver-side application for the Caygo transportation platform, supporting both Bus Drivers and Taxi Drivers.",
+        "tech": [
+          "TypeScript",
+          "JavaScript"
+        ],
+        "url": "",
+        "repo": "https://github.com/draymcfarlane/Caygo-Driver"
+      },
+      {
+        "name": "Caygo",
+        "description": "A modern transportation app built with React Native and Expo, providing seamless access to bus routes, taxi services, and transportation management in one unified platform for the Cayman Islands.",
+        "tech": [
+          "TypeScript",
+          "JavaScript"
+        ],
+        "url": "",
+        "repo": "https://github.com/draymcfarlane/Caygo"
+      },
+      {
+        "name": "TimeCaddy",
+        "description": "TimeCaddy is a smart browser extension that helps users manage time effectively while browsing. It tracks time spent on each tab, sends reminders when limits are exceeded, and lets users manually log visits. With features like a virtual browsing agenda, TimeCaddy is perfect for boosting productivity and staying focused online.",
+        "tech": [
+          "JavaScript",
+          "HTML"
+        ],
+        "url": "",
+        "repo": "http://github.com/draymcfarlane/TimeCaddy"
+      },
+      {
         "name": "Public Transportation System",
         "description": "A college public transportation system built in PHP that earned excellent user satisfaction from professors — recently converted into both a PWA and a mobile app.",
         "tech": [
@@ -147,18 +189,7 @@
           "Local storage"
         ],
         "url": "",
-        "repo": "https://github.com/draymcfarlane/"
-      },
-      {
-        "name": "Drayspo",
-        "description": "This portfolio — a live, config-driven site with liquid animations.",
-        "tech": [
-          "React",
-          "TypeScript",
-          "Framer Motion"
-        ],
-        "url": "",
-        "repo": "https://github.com/draymcfarlane/"
+        "repo": ""
       }
     ],
     "skills": [
@@ -230,7 +261,184 @@
         "name": "Figma",
         "url": "https://www.figma.com/",
         "icon": "/media/tools/figma.png?v=b418ebb4",
-        "note": "Used for concepts, website designs, mindmaps"
+        "note": "Concepts, website designs, wireframes, prototypes and mind maps",
+        "group": "design-mobile-enterprise"
+      },
+      {
+        "name": "lovable.dev",
+        "url": "https://lovable.dev/",
+        "icon": "/media/tools/lovable-dev.png?v=29a40d56",
+        "note": "AI-assisted full-stack web application development and prototyping",
+        "group": "design-mobile-enterprise"
+      },
+      {
+        "name": "Jenkins",
+        "url": "https://www.jenkins.io/",
+        "icon": "/media/tools/jenkins.png?v=ad6d06e3",
+        "note": "Automated software builds and deployment pipelines",
+        "group": "design-mobile-enterprise"
+      },
+      {
+        "name": "Jira",
+        "url": "https://www.atlassian.com/software/jira",
+        "icon": "/media/tools/atlassian.ico?v=43baad43",
+        "note": "Agile project management, sprint planning and issue tracking",
+        "group": "design-mobile-enterprise"
+      },
+      {
+        "name": "Confluence",
+        "url": "https://www.atlassian.com/software/confluence",
+        "icon": "/media/tools/confl.ico?v=43baad43",
+        "note": "Enterprise documentation and collaborative knowledge bases",
+        "group": "design-mobile-enterprise"
+      },
+      {
+        "name": "Supabase",
+        "url": "https://supabase.com/",
+        "icon": "/media/tools/supabase.png?v=c5419949",
+        "note": "PostgreSQL databases, authentication, storage, real-time functionality and edge functions",
+        "group": "database-backend"
+      },
+      {
+        "name": "SQL Developer",
+        "url": "https://www.oracle.com/database/sqldeveloper/",
+        "icon": "/media/tools/sql-developer.png?v=b3ad291d",
+        "note": "Oracle database development, SQL queries and PL/SQL programming",
+        "group": "database-backend"
+      },
+      {
+        "name": "Oracle Cloud Infrastructure",
+        "url": "https://www.oracle.com/cloud/",
+        "icon": "/media/tools/www-oracle-com.ico?v=2fd4f0ef",
+        "note": "Oracle database hosting and cloud infrastructure",
+        "group": "database-backend"
+      },
+      {
+        "name": "Firebase",
+        "url": "https://firebase.google.com/",
+        "icon": "/media/tools/firebase.png?v=7f7d3fdc",
+        "note": "Authentication, databases, push notifications and application hosting",
+        "group": "database-backend"
+      },
+      {
+        "name": "MongoDB",
+        "url": "https://www.mongodb.com/",
+        "icon": "/media/tools/mongodb.ico?v=1143ff8a",
+        "note": "Document-based NoSQL database management",
+        "group": "database-backend"
+      },
+      {
+        "name": "Visual Studio Code",
+        "url": "https://code.visualstudio.com/",
+        "icon": "/media/tools/visual-studio-code.png?v=6baf5c58",
+        "note": "Full-stack development, debugging, extensions and source control",
+        "group": "ai-development"
+      },
+      {
+        "name": "Xcode",
+        "url": "https://developer.apple.com/xcode/",
+        "icon": "/media/tools/apple-developer.ico?v=ff40def6",
+        "note": "iOS application development, testing and deployment",
+        "group": "ai-development"
+      },
+      {
+        "name": "Oracle APEX",
+        "url": "https://www.oracle.com/apex/",
+        "icon": "/media/tools/oracle-apex.png?v=b3ad291d",
+        "note": "Low-code enterprise application development, reporting and database-driven interfaces",
+        "group": "ai-development"
+      },
+      {
+        "name": "Microsoft Power Apps",
+        "url": "https://make.powerapps.com/",
+        "icon": "/media/tools/power-apps.ico?v=08a38679",
+        "note": "Enterprise low-code development, analytics and automation",
+        "group": "ai-development"
+      },
+      {
+        "name": "Expo",
+        "url": "https://expo.dev/go",
+        "icon": "/media/tools/expo.png?v=2fe3291d",
+        "note": "Mobile application previewing and rapid development testing",
+        "group": "ai-development"
+      },
+      {
+        "name": "Docker",
+        "url": "https://www.docker.com/",
+        "icon": "/media/tools/docker.ico?v=317373d7",
+        "note": "Application containerization and consistent development environments",
+        "group": "ai-development"
+      },
+      {
+        "name": "npm",
+        "url": "https://www.npmjs.com/",
+        "icon": "",
+        "note": "JavaScript package management and development scripts",
+        "group": "ai-development"
+      },
+      {
+        "name": "Claude",
+        "url": "https://claude.com/product/overview",
+        "icon": "/media/tools/claude.png?v=733f24f4",
+        "note": "Software architecture, programming, documentation and problem-solving",
+        "group": "ai-development"
+      },
+      {
+        "name": "Git",
+        "url": "https://git-scm.com/",
+        "icon": "/media/tools/git.ico?v=833cdb98",
+        "note": "Version control, branching, merging and tracking code changes",
+        "group": "version-control"
+      },
+      {
+        "name": "GitHub",
+        "url": "https://github.com/",
+        "icon": "/media/tools/github.png?v=74cf90ac",
+        "note": "Repository hosting, pull requests, code reviews and collaboration",
+        "group": "version-control"
+      },
+      {
+        "name": "Cloudflare",
+        "url": "https://www.cloudflare.com/",
+        "icon": "/media/tools/cloudflare-build-for-the-agent-era.png?v=5414bc6e",
+        "note": "DNS management, CDN, web security and application delivery",
+        "group": "services"
+      },
+      {
+        "name": "Amazon Web Services",
+        "url": "https://aws.amazon.com/",
+        "icon": "/media/tools/amazon-web-services-inc.png?v=f80d3ec6",
+        "note": "Cloud computing, databases, storage and application hosting",
+        "group": "services"
+      },
+      {
+        "name": "Google Maps Platform",
+        "url": "https://mapsplatform.google.com/",
+        "icon": "/media/tools/google-maps-platform.png?v=ab214f31",
+        "note": "Interactive maps, geocoding, routing and location services",
+        "group": "services"
+      }
+    ],
+    "toolGroups": [
+      {
+        "id": "design-mobile-enterprise",
+        "label": "Design, mobile & enterprise"
+      },
+      {
+        "id": "database-backend",
+        "label": "Database & backend"
+      },
+      {
+        "id": "ai-development",
+        "label": "AI & Development"
+      },
+      {
+        "id": "version-control",
+        "label": "Version Control"
+      },
+      {
+        "id": "services",
+        "label": "Services"
       }
     ]
   },
@@ -238,7 +446,8 @@
     "intervalSeconds": 30
   },
   "release": {
-    "version": "1.0.1",
-    "date": "2026-12-03"
+    "version": "1.0",
+    "date": "2026-12-03",
+    "notes": "First release with majority of personal details provided."
   }
 }
