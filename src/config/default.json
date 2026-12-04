@@ -55,6 +55,7 @@
     "music": { "playlistUrl": "", "playlistName": "", "nowPlayingUrl": "", "nowPlaying": null },
     "thoughts": [],
     "tools": [],
+    "toolGroups": [],
     "email": "draymcfarlane345@gmail.com",
     "links": [
       {

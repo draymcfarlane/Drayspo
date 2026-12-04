@@ -336,7 +336,9 @@ html::-webkit-scrollbar { display: none; }
 .thought-backdrop { position: fixed; inset: 0; z-index: 70; background: var(--modal-backdrop); }
 .thought-modal { position: fixed; z-index: 71; top: 50%; left: 50%; translate: -50% -50%; width: min(850px, calc(100% - 32px)); max-height: 85svh; overflow-y: auto; padding: 44px; border-radius: 8px; background: var(--background); box-shadow: inset 0 0 0 1px var(--border), var(--shadow-glow); scrollbar-width: thin; scrollbar-color: var(--primary) transparent; }
 .thought-close { position: absolute; top: 12px; right: 12px; }.thought-modal-title { font-family: var(--font-heading); font-size: 32px; font-weight: 700; line-height: 1.2; margin-block: 12px; overflow-wrap: anywhere; }.thought-body { display: grid; gap: 24px; font-size: 16px; line-height: 1.8; overflow-wrap: anywhere; }.thought-body p { white-space: pre-line; }.all-posts-grid { display: grid; gap: 18px; }
-@media (width >= 48rem) { .hero-layout { grid-template-columns: minmax(0,1.2fr) minmax(0,1fr); gap: 3rem; padding-right: 78px; }.holo-stage { grid-row: auto; width: min(380px,100%); }.hero-layout .hero-name { font-size: 4.25rem; }.music-layout { grid-template-columns: minmax(0,1fr) minmax(0,1.15fr); }.notebook-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }.all-posts-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }.thoughts-heading > p { text-align: right; } }
+/* The hero goes side by side only once the right gutter leaves both columns enough room. */
+@media (width >= 72rem) { .hero-layout { grid-template-columns: minmax(0,1.2fr) minmax(0,1fr); }.holo-stage { grid-row: auto; } }
+@media (width >= 48rem) { .hero-layout { gap: 3rem; }.holo-stage { width: min(380px,100%); }.hero-layout .hero-name { font-size: 4.25rem; }.music-layout { grid-template-columns: minmax(0,1fr) minmax(0,1.15fr); }.notebook-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }.all-posts-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }.thoughts-heading > p { text-align: right; } }
 @media (width >= 64rem) { .hero-layout .hero-name { font-size: 4.75rem; } }
 @media (width < 48rem) { .holo-info { bottom: 20px; inset-inline: 16px; gap: 6px; flex-wrap: wrap; }.holo-info p { font-size: 21px; }.holo-info small { font-size: 9px; }.hero-layout .hero-name { font-size: 3rem; }.hero-layout .hero-brand-strong { font-size: 2rem; }.hero-layout .hero-brand-tail { font-size: 1.55rem; }.personal-section .section-title { font-size: 2.5rem; }.playlist-panel { padding: 22px; }.playlist-header { gap: 12px; }.playlist-cover { width: 58px; }.thought-modal { padding: 40px 24px 28px; }.thought-modal-title { font-size: 26px; }.note-float { rotate: 0deg; } }
 [data-motion="false"] :is(.holo-wave,.holo-chip,.holo-sheen,.vinyl-record,.equalizer i,.shimmer,.notebook-caret,.note-float) { animation: none !important; }
@@ -477,17 +479,43 @@ html:not(.lq-ready) body > :not(.intro-screen) { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .nav-sections { animation: none; } }
 @media (width < 48rem) { .nav-section-link { font-size: .8rem; padding: .3rem 0; } }
 
-/* Tools grid: GitHub card glass with a compact row layout. */
-.tool-card { display: flex; align-items: center; gap: .9rem; height: 100%; padding: 1.1rem 1.2rem; transition: border-color .3s, background .3s; }
+/* Each pill and its section list form one item; on phones the wrapper disappears so the burger menu lays out as before. */
+.nav-item { display: contents; }
+.nav-dot { display: none; }
+@media (width >= 48rem) {
+  .nav-item { display: block; position: relative; }
+  .side-nav .nav-bubble { display: flex; width: 6.5rem; font-size: .8125rem; text-align: center; }
+  /* Section links sit left of the active pill, out of the flow so the pills never shift. */
+  .nav-sections { position: absolute; right: calc(100% + 14px); top: 50%; transform: translateY(-50%); gap: 0; padding: 0 1rem 0 0; border-radius: 0; background: none; box-shadow: none; }
+  .nav-sections::before { content: ""; position: absolute; left: 100%; top: calc(50% - 1px); width: 14px; height: 2px; background: color-mix(in oklab, var(--c-primary) 22%, transparent); }
+  .nav-sections::after { content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: 2px; border-radius: 2px; background: color-mix(in oklab, var(--c-primary) 22%, transparent); }
+  .nav-section-link { padding: .375rem .125rem; font-size: .8125rem; font-weight: 400; line-height: 1rem; white-space: nowrap; }
+  /* Each link is 1.75rem tall, so the dot's place follows from the current link's index. */
+  .nav-dot { display: block; position: absolute; z-index: 1; right: -4px; top: 0; width: 10px; height: 10px; border-radius: 50%; background: var(--c-primary); box-shadow: 0 0 10px color-mix(in oklab, var(--c-primary) 70%, transparent); translate: 0 calc(var(--spy-index, 0) * 1.75rem + .875rem - 5px); transition: translate .3s cubic-bezier(.4,0,.2,1); pointer-events: none; }
+  .side-nav[data-motion="false"] .nav-dot { transition: none; }
+  /* Right gutter that keeps content clear of the pills and their section list, shrinking as the side margins grow. */
+  .category-stage { padding-right: max(2.5rem, calc(15rem - max(0px, (100vw - 72rem) / 2))); }
+}
+@media (prefers-reduced-motion: reduce) { .nav-dot { transition: none; } }
+
+/* Tools: note cards on the GitHub card glass, optionally split into named groups. */
+.tool-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+@media (width >= 48rem) { .tool-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (width >= 64rem) { .tool-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.tool-groups { display: flex; flex-direction: column; gap: 2.5rem; }
+.tool-group-heading { margin-bottom: 1rem; font-family: var(--font-heading); font-size: 1.125rem; font-weight: 600; color: var(--muted-foreground); }
+.tool-card { display: flex; flex-direction: column; height: 100%; padding: 1.5rem; transition: border-color .3s, background .3s; }
 .tool-card:hover, .tool-card:focus-visible { border-color: var(--accent); background: color-mix(in oklab, var(--c-accent) 8%, color-mix(in oklab, var(--card) 88%, transparent)); }
-.tool-icon, .tool-tile { flex: none; width: 48px; height: 48px; border-radius: 14px; }
+.tool-top { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; margin-bottom: 1.25rem; }
+.tool-icon, .tool-tile { flex: none; width: 56px; height: 56px; border-radius: 16px; }
 .tool-icon { object-fit: cover; }
-.tool-tile { display: grid; place-items: center; background: var(--c-primary); color: oklch(0.99 0 0); font-family: var(--font-heading); font-weight: 700; font-size: 1.35rem; }
-.tool-text { display: flex; flex-direction: column; gap: .15rem; min-width: 0; flex: 1 1 auto; }
-.tool-name { font-family: var(--font-heading); font-weight: 700; overflow-wrap: anywhere; }
-.tool-note { font-size: .8rem; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tool-arrow { flex: none; align-self: flex-start; color: var(--muted-foreground); transition: color .3s, translate .3s; }
-.tool-card:hover .tool-arrow { color: var(--accent); translate: 2px -2px; }
+.tool-tile { display: grid; place-items: center; background: var(--c-primary); color: oklch(0.99 0 0); font-family: var(--font-heading); font-weight: 700; font-size: 1.5rem; }
+.tool-chip { display: inline-flex; align-items: center; gap: .3rem; min-width: 0; padding: .3rem .65rem; border-radius: 999px; background: color-mix(in oklab, var(--foreground) 6%, transparent); font-size: .75rem; font-weight: 500; line-height: 1rem; color: var(--muted-foreground); transition: background-color .3s ease, color .3s ease; }
+.tool-chip svg { flex: none; }
+.tool-chip-host { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-card:hover .tool-chip, .tool-card:focus-visible .tool-chip { background: var(--c-primary); color: oklch(0.99 0 0); }
+.tool-name { font-family: var(--font-heading); font-size: 1.25rem; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+.tool-note { margin-top: .4rem; font-size: .95rem; line-height: 1.5; color: var(--muted-foreground); }
 
 /* Site-wide footer under every category view. */
 .site-footer { position: relative; z-index: 10; max-width: 72rem; margin-inline: auto; padding: 0 1.25rem 2.5rem; font-size: .875rem; color: var(--muted-foreground); }

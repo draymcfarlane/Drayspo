@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useConfig } from "@/config/ConfigProvider";
 import type { Category } from "@/config/schema";
 import { GooIndicator } from "@/components/GooIndicator";
@@ -114,7 +114,7 @@ export function SideNav({ categories, activeId, shownId }: { categories: readonl
         {categories.map((category, i) => {
           const active = i === activeIndex;
           return (
-            <Fragment key={category.id}>
+            <div className="nav-item" key={category.id}>
               <a
                 data-goo-key={category.id} href={`#${category.id}`} onClick={openCategory(category.id)} className="nav-bubble" data-active={active}
                 aria-current={active ? "page" : undefined}
@@ -124,7 +124,7 @@ export function SideNav({ categories, activeId, shownId }: { categories: readonl
               </a>
               {/* A lone section would only repeat its category's name. */}
               {active && links.length > 1 && (
-                <ul className="nav-sections" aria-label={`${category.label} sections`}>
+                <ul className="nav-sections" aria-label={`${category.label} sections`} style={{ ["--spy-index" as string]: Math.max(0, links.indexOf(spy as (typeof links)[number])) }}>
                   {links.map((id) => (
                     <li key={id}>
                       <a href={`#${id}`} onClick={go(id)} className="nav-section-link" data-active={spy === id} aria-current={spy === id ? "location" : undefined}>
@@ -132,9 +132,11 @@ export function SideNav({ categories, activeId, shownId }: { categories: readonl
                       </a>
                     </li>
                   ))}
+                  {/* Marks the current section on the track beside the links. */}
+                  <li className="nav-dot" role="presentation" aria-hidden="true" />
                 </ul>
               )}
-            </Fragment>
+            </div>
           );
         })}
       </nav>

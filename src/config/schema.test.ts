@@ -41,13 +41,45 @@ it("keeps a section listed in two categories only in the first", () => {
   ]);
 });
 
-it("appends a visible section with no category to the first category", () => {
+it("does not show a section that is in no category", () => {
   const result = resolveCategories(layout(["hero", "music", "projects"], [], [
     { id: "a", label: "A", sections: ["hero"] },
     { id: "b", label: "B", sections: ["projects"] },
   ]));
-  expect(result[0]?.sections).toEqual(["hero", "music"]);
-  expect(result[1]?.sections).toEqual(["projects"]);
+  expect(result).toEqual([
+    { id: "a", label: "A", sections: ["hero"] },
+    { id: "b", label: "B", sections: ["projects"] },
+  ]);
+});
+
+it("skips hidden categories and never shows their sections", () => {
+  const result = resolveCategories(layout(["hero", "about", "music", "thoughts"], [], [
+    { id: "a", label: "A", sections: ["hero", "about"] },
+    { id: "b", label: "B", sections: ["music", "thoughts"], hidden: true },
+    { id: "c", label: "C", sections: ["thoughts"], hidden: false },
+  ]));
+  expect(result.map((g) => g.id)).toEqual(["a", "c"]);
+  expect(result.flatMap((g) => g.sections)).toEqual(["hero", "about", "thoughts"]);
+  expect(result.flatMap((g) => g.sections)).not.toContain("music");
+});
+
+it("accepts tool groups, a tool's group and a hidden category", () => {
+  const result = configSchema.parse({
+    ...json,
+    layout: { ...json.layout, categories: [{ id: "home", label: "Home", sections: ["hero"], hidden: true }] },
+    content: { ...json.content, toolGroups: [{ id: "design", label: "Design" }], tools: [{ name: "Figma", url: "https://figma.com", group: "design" }] },
+  });
+  expect(result.content.toolGroups).toEqual([{ id: "design", label: "Design" }]);
+  expect(result.content.tools[0]?.group).toBe("design");
+  expect(result.layout.categories[0]?.hidden).toBe(true);
+});
+
+it("keeps configs without tool groups, groups or hidden flags valid", () => {
+  const { toolGroups, ...olderContent } = json.content;
+  const result = configSchema.parse({ ...json, content: { ...olderContent, tools: [{ name: "Figma", url: "https://figma.com" }] } });
+  expect(result.content.toolGroups).toEqual([]);
+  expect(result.content.tools[0]?.group).toBeUndefined();
+  expect(result.layout.categories.every((c) => c.hidden === undefined)).toBe(true);
 });
 
 it("leaves out hidden sections and drops categories left empty", () => {

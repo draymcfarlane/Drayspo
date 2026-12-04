@@ -23,9 +23,47 @@ it("shows a letter tile and the bare host when a tool has no icon or note", () =
   expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
 });
 
-it("prefers the note over the host and uses the icon when given", () => {
-  const { container } = render(<ToolsGrid tools={[{ name: "Figma", url: "https://figma.com", icon: "/figma.png", note: "Design" }]} />);
-  expect(screen.getByText("Design")).toBeDefined();
+it("shows the full note and the host chip, and uses the icon when given", () => {
+  const note = "Where every layout starts before it reaches code.";
+  const { container } = render(<ToolsGrid tools={[{ name: "Figma", url: "https://www.figma.com/files", icon: "/figma.png", note }]} />);
+  expect(screen.getByText(note)).toBeDefined();
+  expect(container.querySelector(".tool-chip")?.textContent).toBe("figma.com");
   expect(container.querySelector("img")?.getAttribute("loading")).toBe("lazy");
   expect(screen.queryByTestId("tool-tile")).toBeNull();
+});
+
+it("puts nothing under the name when a tool has no note", () => {
+  const { container } = render(<ToolsGrid tools={[{ name: "Figma", url: "https://figma.com" }]} />);
+  expect(container.querySelector(".tool-note")).toBeNull();
+});
+
+const GROUPS = [{ id: "build", label: "Build" }, { id: "design", label: "Design" }, { id: "empty", label: "Empty" }];
+
+it("renders group headings in group order with Other last", () => {
+  const { container } = render(
+    <ToolsGrid
+      groups={GROUPS}
+      tools={[
+        { name: "Loose", url: "https://loose.dev" },
+        { name: "Figma", url: "https://figma.com", group: "design" },
+        { name: "Stray", url: "https://stray.dev", group: "nope" },
+        { name: "Vite", url: "https://vite.dev", group: "build" },
+      ]}
+    />,
+  );
+  const headings = Array.from(container.querySelectorAll("h3"));
+  expect(headings.map((h) => h.textContent)).toEqual(["Build", "Design", "Other"]);
+  const names = (h: Element | undefined) => Array.from(h?.parentElement?.querySelectorAll(".tool-name") ?? []).map((n) => n.textContent);
+  expect(names(headings[0])).toEqual(["Vite"]);
+  expect(names(headings[1])).toEqual(["Figma"]);
+  expect(names(headings[2])).toEqual(["Loose", "Stray"]);
+});
+
+it("renders one grid with no headings when no tool uses a group", () => {
+  const { container } = render(
+    <ToolsGrid groups={GROUPS} tools={[{ name: "Figma", url: "https://figma.com" }, { name: "Stray", url: "https://stray.dev", group: "nope" }]} />,
+  );
+  expect(container.querySelectorAll("h3").length).toBe(0);
+  expect(container.querySelectorAll("ul").length).toBe(1);
+  expect(container.querySelectorAll(".tool-name").length).toBe(2);
 });

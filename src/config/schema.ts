@@ -19,7 +19,7 @@ const section = z.enum(SECTION_IDS);
 // Section id type shared by the schema and its helpers.
 export type SectionId = (typeof SECTION_IDS)[number];
 // A named group of sections shown together as one view.
-export type Category = { id: string; label: string; sections: SectionId[] };
+export type Category = { id: string; label: string; sections: SectionId[]; hidden?: boolean };
 // Grouping used when a config does not define its own categories.
 export const DEFAULT_CATEGORIES: Category[] = [
   { id: "home", label: "Home", sections: ["hero", "about", "experience", "skills"] },
@@ -47,7 +47,7 @@ export const configSchema = z.object({
     sectionOrder: z.array(section),
     hiddenSections: z.array(section),
     categories: z
-      .array(z.object({ id: z.string(), label: z.string(), sections: z.array(section) }))
+      .array(z.object({ id: z.string(), label: z.string(), sections: z.array(section), hidden: z.boolean().optional() }))
       .default(DEFAULT_CATEGORIES),
   }),
   content: z.object({
@@ -109,9 +109,11 @@ export const configSchema = z.object({
           url: z.string(),
           icon: z.string().optional(),
           note: z.string().optional(),
+          group: z.string().optional(),
         }),
       )
       .default([]),
+    toolGroups: z.array(z.object({ id: z.string(), label: z.string() })).default([]),
     location: z.string(),
     email: z.string(),
     links: z.array(z.object({ label: z.string(), url: z.string() })),
@@ -155,23 +157,22 @@ export function visibleSections(c: SiteConfig): SectionId[] {
   });
 }
 
-// Groups the visible sections into categories, each section appearing exactly once.
+// Groups the visible sections into the shown categories; hidden categories and uncategorised sections are left out.
 export function resolveCategories(c: SiteConfig): Category[] {
   const visible = visibleSections(c);
-  const configured = c.layout.categories.length > 0 ? c.layout.categories : [{ id: "home", label: "Home", sections: [] }];
   const placed = new Set<SectionId>();
-  const groups: Category[] = configured.map((category) => ({
-    id: category.id,
-    label: category.label,
-    sections: category.sections.filter((s) => {
+  const groups: Category[] = [];
+  for (const category of c.layout.categories) {
+    // A hidden category takes its sections off the page without claiming them.
+    if (category.hidden) continue;
+    const sections = category.sections.filter((s) => {
       if (placed.has(s) || !visible.includes(s)) return false;
       placed.add(s);
       return true;
-    }),
-  }));
-  const unassigned = visible.filter((s) => !placed.has(s));
-  groups[0]?.sections.push(...unassigned);
-  return groups.filter((g) => g.sections.length > 0);
+    });
+    if (sections.length > 0) groups.push({ id: category.id, label: category.label, sections });
+  }
+  return groups;
 }
 
 // Finds the resume link among the configured contact links.
