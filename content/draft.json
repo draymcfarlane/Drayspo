@@ -261,7 +261,7 @@
     },
     "holo": {
       "photoUrl": "/dray-profile.png",
-      "cutout": true,
+      "cutout": false,
       "label": "Drayspo · ID",
       "stamp": "KY · 2025",
       "credential": "BSc CS · CAPM"
