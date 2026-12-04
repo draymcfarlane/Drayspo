@@ -143,9 +143,11 @@ export type FloodHooks = { pause: () => void; swap: () => void; land: () => void
 // A flood in progress: cover the screen, hold while the view swaps, then drain.
 export type Flood = { dir: PullDir; phase: "cover" | "hold" | "drain"; start: number; from: Band; hooks: FloodHooks };
 
-// Begins a flood and holds page scrolling from its first moment.
-export function startFlood(dir: PullDir, from: Band, now: number, hooks: FloodHooks): Flood {
+// Begins a flood and holds page scrolling from its first moment. A flood that starts covered
+// (something else already hides the page) swaps at once and skips the cover.
+export function startFlood(dir: PullDir, from: Band, now: number, hooks: FloodHooks, covered = false): Flood {
   hooks.pause();
+  if (covered) { hooks.swap(); return { dir, phase: "hold", start: now, from, hooks }; }
   return { dir, phase: "cover", start: now, from, hooks };
 }
 

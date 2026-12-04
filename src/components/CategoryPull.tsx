@@ -9,7 +9,10 @@ import { keyBelongsToControl, pauseScroll } from "@/lib/scroll-pause";
 import { perfMode } from "@/lib/perf";
 
 // Lets the page play the flood around a category swap and land the new view before it is revealed.
-export type CategoryPullHandle = { flood: (dir: PullDir, label: string, swap: () => void, land: () => void) => void };
+// `covered` starts the flood with the screen already hidden (the phone menu is the same liquid);
+// `onTakeover` runs once the flood has drawn its first frame, so whatever hid the screen can leave.
+export type FloodOptions = { covered?: boolean; onTakeover?: () => void };
+export type CategoryPullHandle = { flood: (dir: PullDir, label: string, swap: () => void, land: () => void, options?: FloodOptions) => void };
 // What the label currently reads and which arrow it carries.
 type Caption = { text: string; arrow: "up" | "down" | "none" };
 
@@ -44,6 +47,8 @@ export function CategoryPull({ ref, categories, currentId, enabled, motion, onPu
   // Releases the scroll pause held while a flood covers the page.
   const release = useRef<(() => void) | null>(null);
   const resumeScroll = () => { release.current?.(); release.current = null; };
+  // Runs once the flood that started covered is on screen.
+  const takeover = useRef<(() => void) | null>(null);
   const raf = useRef(0);
   const caption = useRef<Caption>({ text: "", arrow: "none" });
   const drawn = useRef<Caption>({ text: "", arrow: "none" });
@@ -105,6 +110,7 @@ export function CategoryPull({ ref, categories, currentId, enabled, motion, onPu
     }
     if (!alive) { setActive(false); return; }
     draw(now, window.innerWidth, h);
+    if (takeover.current && (pathRef.current || barRef.current)) { const done = takeover.current; takeover.current = null; done(); }
     raf.current = requestAnimationFrame(tick);
   };
   const tickRef = useRef(tick);
@@ -116,16 +122,18 @@ export function CategoryPull({ ref, categories, currentId, enabled, motion, onPu
   };
 
   useImperativeHandle(ref, () => ({
-    flood(dir, label, swap, land) {
+    flood(dir, label, swap, land, options) {
       const h = window.innerHeight;
+      const covered = options?.covered === true;
       const showing = raf.current !== 0 && band.current.dir === dir;
       // A switch that arrives mid-flood starts from a covered screen instead of exposing the page.
-      const from = flood.current ? coverBand(pullBand(0, dir, h), dir, h, 1) : showing ? band.current : pullBand(0, dir, h);
+      const from = flood.current || covered ? coverBand(pullBand(0, dir, h), dir, h, 1) : showing ? band.current : pullBand(0, dir, h);
       caption.current = { text: label, arrow: dir > 0 ? "down" : "up" };
       pending.current = 0;
       flood.current = startFlood(dir, from, performance.now(), {
         pause: () => { release.current ??= pauseScroll(); }, swap, land, resume: resumeScroll,
-      });
+      }, covered);
+      takeover.current = options?.onTakeover ?? null;
       start();
     },
   }));
@@ -142,10 +150,9 @@ export function CategoryPull({ ref, categories, currentId, enabled, motion, onPu
   useEffect(() => {
     if (!enabled) return;
     const s = state.current;
-    const phone = window.matchMedia("(max-width: 47.999rem)");
     const blocked = () => flood.current !== null || pending.current !== 0
       || document.querySelector(".thought-modal, [role='dialog']") !== null
-      || (phone.matches && document.querySelector(".side-nav[data-open='true']") !== null);
+      || document.querySelector(".site-menu[data-open='true']") !== null;
     const feed = (delta: number, target: EventTarget | null, touch = false) => {
       if (!delta || blocked()) return;
       const dir: PullDir = delta > 0 ? 1 : -1;

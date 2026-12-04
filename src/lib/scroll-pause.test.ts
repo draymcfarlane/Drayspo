@@ -32,3 +32,29 @@ describe("scroll pause", () => {
     window.removeEventListener(SCROLL_RESUME_EVENT, resumed);
   });
 });
+
+describe("overlapping pauses", () => {
+  it("resume the smooth-scroll controller only when the last hold is released", () => {
+    const paused = vi.fn(), resumed = vi.fn();
+    window.addEventListener(SCROLL_PAUSE_EVENT, paused);
+    window.addEventListener(SCROLL_RESUME_EVENT, resumed);
+    const menu = pauseScroll(), flood = pauseScroll();
+    menu();
+    expect(resumed).not.toHaveBeenCalled();
+    flood();
+    expect(paused).toHaveBeenCalledTimes(1);
+    expect(resumed).toHaveBeenCalledTimes(1);
+    window.removeEventListener(SCROLL_PAUSE_EVENT, paused);
+    window.removeEventListener(SCROLL_RESUME_EVENT, resumed);
+  });
+
+  it("lets the allowed element keep scrolling inside itself", () => {
+    const panel = document.createElement("div");
+    document.body.append(panel);
+    const release = pauseScroll(panel);
+    expect(panel.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, cancelable: true, bubbles: true }))).toBe(true);
+    expect(allowed(wheel())).toBe(false);
+    release();
+    panel.remove();
+  });
+});

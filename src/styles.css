@@ -367,12 +367,12 @@ html::-webkit-scrollbar { display: none; }
 .nav-burger-icon[data-shown="false"] { opacity: 0; rotate: -90deg; scale: .6; }
 @media (width < 48rem) {
   .nav-burger { display: grid; }
-  .side-nav {
-    top: auto; bottom: 4.75rem; right: 1.25rem; transform: none; gap: 0.45rem;
-    transition: clip-path .5s cubic-bezier(.22,1,.36,1), opacity .35s ease, visibility 0s linear 0s;
-    clip-path: inset(-12px -24px -12px -24px round 24px);
-  }
-  .side-nav[data-open="false"] { clip-path: inset(100% -24px -12px -24px round 24px); opacity: 0; visibility: hidden; transition: clip-path .4s cubic-bezier(.4,0,.2,1), opacity .35s ease .05s, visibility 0s linear .45s; }
+  /* Phones use the full-screen menu instead of the pill stack. */
+  .side-nav { display: none; }
+  /* While the menu is open the burger is its close button, above the panel. */
+  .nav-burger[aria-expanded="true"] { right: 28px; bottom: 30px; z-index: 61; width: 56px; height: 56px; background: #fff; color: #6D28D9; box-shadow: 0 14px 30px -10px rgba(30, 6, 60, .6); }
+  .nav-burger[aria-expanded="true"] svg { width: 24px; height: 24px; }
+  .nav-burger[aria-expanded="true"]:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 }
 @media (prefers-reduced-motion: reduce) { .side-nav, .nav-burger, .nav-burger-icon { transition: none !important; animation: none !important; } }
 
@@ -407,8 +407,6 @@ html.lq-ready .liquid-bg { opacity: 1; }
 html:not(.lq-ready) :is(.holo-wave,.holo-sheen,.holo-chip,.nav-bubble,.nav-item,.goo-indicator,.shimmer,.vinyl-record,.equalizer i,.note-float,.notebook-caret,.scroll-cue,.pill) { animation-play-state: paused !important; }
 @media (width < 48rem) {
   .intro-mark { font-size: 2rem; }
-  .lq-motion .side-nav { transition: clip-path .5s cubic-bezier(.22,1,.36,1), opacity .35s ease, visibility 0s linear; }
-  .lq-motion .side-nav[data-open="false"] { clip-path: inset(100% -24px -12px -24px round 24px); opacity: 0; visibility: hidden; transition: clip-path .4s cubic-bezier(.4,0,.2,1), opacity .35s ease .05s, visibility 0s linear .45s; }
 }
 @media (prefers-reduced-motion: reduce) {
   .lq-motion .lq-line > .lq-line-in, .lq-motion .lq-drop { transform: none; scale: none; opacity: 1; filter: none; transition: none; }
@@ -472,6 +470,44 @@ html:not(.lq-ready) body > :not(.intro-screen) { visibility: hidden; }
 .category-pull-label { position: absolute; inset-inline: 0; display: flex; align-items: center; justify-content: center; gap: .4rem; font: 700 30px/1.1 var(--font-heading); letter-spacing: -.01em; color: oklch(1 0 0); text-shadow: 0 2px 16px rgba(60, 10, 120, .35); will-change: transform, opacity; }
 .category-pull-label svg { flex: none; filter: drop-shadow(0 2px 8px rgba(60, 10, 120, .35)); }
 .category-pull-label:not([data-arrow="up"]) .category-pull-up, .category-pull-label:not([data-arrow="down"]) .category-pull-down { display: none; }
+
+/* Full-screen liquid menu on phones (src/components/MobileMenu.tsx). Its colours are the same in light and dark mode. */
+.site-menu { --menu-from: #4C1D95; --menu-via: #7E22CE; --menu-to: #A81552; --menu-fill: linear-gradient(160deg, var(--menu-from) 0%, var(--menu-via) 52%, var(--menu-to) 100%); position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; overflow: hidden; color: #fff; }
+.site-menu[hidden] { display: none; }
+/* Once covered, the panel paints the fill itself so a resize can never uncover the page. */
+.site-menu[data-phase="open"], .site-menu[data-motion="false"] { background: var(--menu-fill); }
+.site-menu-liquid { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; }
+.site-menu[data-phase="open"] .site-menu-liquid { display: none; }
+.site-menu-glow { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(75% 42% at 100% 0%, rgba(255, 255, 255, .16), transparent 70%), radial-gradient(80% 46% at 0% 100%, rgba(236, 72, 153, .35), transparent 70%); transition: opacity .3s ease; }
+.site-menu[data-phase="open"] .site-menu-glow { opacity: 1; }
+.site-menu[data-phase="closing"] .site-menu-glow { transition-duration: .12s; }
+.site-menu-body { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 30px 28px 16px; }
+.site-menu-owner { font-size: 12px; font-weight: 600; line-height: 1; letter-spacing: .12em; text-transform: uppercase; color: rgba(255, 255, 255, .82); }
+.site-menu-categories { display: flex; flex-direction: column; gap: 6px; margin-top: 54px; }
+.site-menu-category { display: inline-flex; align-items: center; gap: 14px; font: 700 44px/1.1 var(--font-heading); letter-spacing: -.03em; color: rgba(255, 255, 255, .78); }
+.site-menu-category[aria-current="page"] { color: #fff; }
+.site-menu-mark { flex: none; width: 10px; height: 10px; border-radius: 50%; background: #fff; box-shadow: 0 0 14px rgba(255, 255, 255, .9); }
+.site-menu-sections { position: relative; margin: 8px 0 10px 4px; padding-left: 22px; }
+.site-menu-rail { position: absolute; left: 0; top: 0; bottom: 0; width: 2px; border-radius: 2px; background: rgba(255, 255, 255, .35); }
+.site-menu-rail::after { content: ""; position: absolute; left: -4px; top: 0; width: 10px; height: 10px; border-radius: 50%; background: #fff; box-shadow: 0 0 14px rgba(255, 255, 255, .9); translate: 0 calc(var(--spy-index, 0) * 40px + 15px); transition: translate .3s cubic-bezier(.4,0,.2,1); }
+.site-menu-section { display: flex; align-items: center; min-height: 40px; font-size: 19px; font-weight: 500; line-height: 1.2; color: rgba(255, 255, 255, .86); }
+.site-menu-section[aria-current="location"] { font-weight: 700; color: #fff; }
+.site-menu :is(a, button):focus-visible { outline: 2px solid #fff; outline-offset: 4px; border-radius: 8px; }
+/* The close button sits to the right of the bar, at the burger's spot. */
+.site-menu-bar { position: relative; flex: none; display: flex; align-items: center; min-height: 56px; margin: 0 28px 30px; padding-right: 72px; }
+.site-menu-theme { display: inline-flex; gap: 2px; padding: 4px; border-radius: 999px; background: rgba(255, 255, 255, .16); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .28); }
+.site-menu-theme button { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 999px; color: #fff; transition: background-color .3s ease, color .3s ease; }
+.site-menu-theme button[aria-checked="true"] { background: #fff; color: #5B21B6; }
+.site-menu-theme button:focus-visible { border-radius: 999px; }
+.site-menu-theme svg { width: 18px; height: 18px; }
+/* Content waits for the liquid, then fades and slides up one item after another; it fades out before the drain. */
+.site-menu[data-phase="opening"] .site-menu-item { opacity: 0; }
+.site-menu[data-motion="true"][data-phase="open"] .site-menu-item { animation: site-menu-in .4s cubic-bezier(.22,1,.36,1) backwards; animation-delay: calc(var(--i, 0) * 40ms); }
+.site-menu[data-phase="closing"] .site-menu-item { opacity: 0; transition: opacity .12s ease; }
+@keyframes site-menu-in { from { opacity: 0; translate: 0 12px; } }
+.site-menu[data-motion="false"] :is(.site-menu-item, .site-menu-glow, .site-menu-theme button) { animation: none; transition: none; }
+.site-menu[data-motion="false"] .site-menu-rail::after { transition: none; }
+@media (prefers-reduced-motion: reduce) { .site-menu *, .site-menu *::after { animation: none !important; transition: none !important; } }
 
 /* Section links listed under the active category pill. */
 .nav-sections { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: flex-end; gap: .1rem; padding: .4rem .85rem; border-radius: 14px; background: color-mix(in oklab, var(--card) 92%, transparent); background-clip: padding-box; box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-text) 10%, transparent); animation: nav-sections-in .35s cubic-bezier(.22,1,.36,1); }

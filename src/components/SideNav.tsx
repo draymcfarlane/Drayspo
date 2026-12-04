@@ -1,29 +1,39 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useConfig } from "@/config/ConfigProvider";
 import type { Category } from "@/config/schema";
 import { GooIndicator } from "@/components/GooIndicator";
 import { useAppReady } from "@/lib/app-ready";
 import { scrollToTarget } from "@/lib/scroll-to";
+import { pauseScroll } from "@/lib/scroll-pause";
+import { MobileMenu, SITE_MENU_ID } from "@/components/MobileMenu";
 import { ChevronDown, Menu, X } from "lucide-react";
 
 // Display labels for each section id.
 const LABELS: Record<string, string> = { hero: "Home", about: "About", experience: "Experience", projects: "Projects", github: "GitHub", tools: "Tools", music: "Music", thoughts: "Thoughts", skills: "Skills", contact: "Contact" };
 
-// The burger only exists on mobile (< 48rem); tablet and above always show the nav.
-function useIsMobile() {
-  const [isMobile, setIsMobile] = useState(false);
+// The burger and its full-screen menu only exist on phones (< 48rem); tablet and above always show the nav.
+const PHONE = "(max-width: 47.999rem)";
+// A category picked in the menu waits this long for the flood to take over before closing by itself.
+const HANDOFF_MS = 700;
+
+// Follows a media query; false until the browser has been asked.
+function useMedia(query: string) {
+  const [matches, setMatches] = useState(false);
   useEffect(() => {
-    const mq = window.matchMedia("(max-width: 47.999rem)");
-    const sync = () => setIsMobile(mq.matches);
+    const mq = window.matchMedia(query);
+    const sync = () => setMatches(mq.matches);
     sync();
     mq.addEventListener("change", sync);
     return () => mq.removeEventListener("change", sync);
-  }, []);
-  return isMobile;
+  }, [query]);
+  return matches;
 }
 
-// Category navigation with section links, scroll spy, a wave idle motion and a mobile-only menu.
-export function SideNav({ categories, activeId, shownId }: { categories: readonly Category[]; activeId: string | null; shownId: string | null }) {
+// Category navigation with section links, scroll spy, a wave idle motion and a full-screen menu on phones.
+// `menuHandoff` lets the page close the phone menu once its category flood has taken over the screen.
+export function SideNav({ categories, activeId, shownId, menuHandoff }: {
+  categories: readonly Category[]; activeId: string | null; shownId: string | null; menuHandoff?: RefObject<(() => void) | null>;
+}) {
   const ready = useAppReady();
   const { config, intensity } = useConfig();
   const activeIndex = Math.max(0, categories.findIndex((c) => c.id === activeId));
@@ -70,8 +80,49 @@ export function SideNav({ categories, activeId, shownId }: { categories: readonl
   }, [linkKey, shownId]);
 
   const navRef = useRef<HTMLElement>(null);
-  const isMobile = useIsMobile();
-  const [open, setOpen] = useState(false);
+  const isMobile = useMedia(PHONE);
+  const reduced = useMedia("(prefers-reduced-motion: reduce)");
+  const menuMotion = ready && intensity > 0 && !reduced;
+  const [menu, setMenu] = useState({ open: false, instant: false });
+  const open = isMobile && menu.open;
+  const burgerRef = useRef<HTMLButtonElement>(null);
+  const releaseScroll = useRef<(() => void) | null>(null);
+  const handoffTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Scrolling is released first, so a jump requested with the close is not swallowed.
+  const closeMenu = (instant = false) => {
+    releaseScroll.current?.();
+    releaseScroll.current = null;
+    setMenu({ open: false, instant });
+  };
+  // While the menu is open the page is held still and inert, and the keyboard stays inside the menu.
+  useEffect(() => {
+    if (!open) return;
+    const nav = document.getElementById(SITE_MENU_ID), burger = burgerRef.current;
+    releaseScroll.current = pauseScroll(nav);
+    const inerted: Element[] = [];
+    for (const el of Array.from(nav?.parentElement?.children ?? [])) {
+      if (el === nav || el === burger || el.hasAttribute("inert")) continue;
+      el.setAttribute("inert", "");
+      inerted.push(el);
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); closeMenu(); return; }
+      if (e.key !== "Tab" || !nav || !burger) return;
+      const stops = [...Array.from(nav.querySelectorAll<HTMLElement>("a[href], button:not([disabled])")), burger];
+      const first = stops[0], last = stops.at(-1), at = stops.indexOf(document.activeElement as HTMLElement);
+      if (e.shiftKey && at <= 0) { e.preventDefault(); last?.focus(); }
+      else if (!e.shiftKey && (at < 0 || at === stops.length - 1)) { e.preventDefault(); first?.focus(); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      clearTimeout(handoffTimer.current);
+      releaseScroll.current?.();
+      releaseScroll.current = null;
+      inerted.forEach((el) => el.removeAttribute("inert"));
+      burger?.focus({ preventScroll: true });
+    };
+  }, [open]);
   const [atTop, setAtTop] = useState(true);
   useEffect(() => {
     const on = () => setAtTop(window.scrollY < 40);
@@ -91,25 +142,48 @@ export function SideNav({ categories, activeId, shownId }: { categories: readonl
   const go = (id: string) => (e: React.MouseEvent) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    if (isMobile) setOpen(false);
     const el = document.getElementById(id);
     if (el) scrollToTarget(el, intensity > 0);
     else window.location.hash = id;
   };
+  // In the phone menu the current category closes the menu and returns to its top; another one
+  // changes the hash and leaves the menu up until the flood, which is the same liquid, has taken over.
+  const menuCategory = (id: string) => (e: React.MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    if (id === categories[activeIndex]?.id) { closeMenu(); scrollToTarget(0, intensity > 0); return; }
+    if (menuMotion && menuHandoff) {
+      const done = () => closeMenu(true);
+      menuHandoff.current = done;
+      handoffTimer.current = setTimeout(() => { if (menuHandoff.current === done) menuHandoff.current = null; done(); }, HANDOFF_MS);
+    } else closeMenu(true);
+    window.location.hash = id;
+  };
+  const menuSection = (id: string) => (e: React.MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    closeMenu();
+    go(id)(e);
+  };
 
   return (
     <>
+      {isMobile && (
+        <MobileMenu
+          open={open} instant={menu.instant} motion={menuMotion} categories={categories} activeId={categories[activeIndex]?.id ?? ""}
+          links={links} spy={spy} labels={LABELS} onCategory={menuCategory} onSection={menuSection}
+        />
+      )}
       <button
-        type="button" className="nav-burger" aria-expanded={open} aria-controls="quick-links"
-        aria-label={open ? "Close section menu" : "Open section menu"} onClick={() => setOpen((o) => !o)}
+        ref={burgerRef} type="button" className="nav-burger" aria-expanded={open} aria-controls={SITE_MENU_ID}
+        aria-label={open ? "Close section menu" : "Open section menu"} onClick={() => { if (open) closeMenu(); else if (ready) setMenu({ open: true, instant: false }); }}
       >
         <span className="nav-burger-icon" data-shown={!open}><Menu aria-hidden="true" /></span>
         <span className="nav-burger-icon" data-shown={open}><X aria-hidden="true" /></span>
       </button>
-      <div className="scroll-cue md:hidden" data-hidden={!atTop} aria-hidden="true">
+      <div className="scroll-cue md:hidden" data-hidden={!atTop || open} aria-hidden="true">
         <ChevronDown aria-hidden="true" />
       </div>
-      <nav id="quick-links" ref={navRef} className="side-nav" aria-label="Quick links" data-motion={ready && intensity > 0} data-open={open} inert={isMobile && !open}>
+      <nav id="quick-links" ref={navRef} className="side-nav" aria-label="Quick links" data-motion={ready && intensity > 0} inert={isMobile}>
         <GooIndicator container={navRef} activeKey={categories[activeIndex]?.id ?? ""} motion={ready && intensity > 0} bobDelay={`${-activeIndex * 0.35}s`} />
         {categories.map((category, i) => {
           const active = i === activeIndex;

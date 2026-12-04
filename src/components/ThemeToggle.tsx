@@ -5,7 +5,7 @@ import { useConfig, type ThemePref } from "@/config/ConfigProvider";
 import { GooIndicator } from "@/components/GooIndicator";
 
 // Options rendered in the brightness switch, in display order.
-const OPTS: { v: ThemePref; label: string; Icon: typeof Sun }[] = [
+export const THEME_OPTIONS: { v: ThemePref; label: string; Icon: typeof Sun }[] = [
   { v: "light", label: "Light", Icon: Sun },
   { v: "dark", label: "Dark", Icon: Moon },
   { v: "auto", label: "Auto (follows sunrise and sunset)", Icon: Contrast },
@@ -19,7 +19,7 @@ export function ThemeToggle() {
   return (
     <div ref={box} className="theme-toggle" role="radiogroup" aria-label="Color theme" data-motion={ready && intensity > 0}>
       <GooIndicator container={box} activeKey={pref} motion={ready && intensity > 0} />
-      {OPTS.map((o) => (
+      {THEME_OPTIONS.map((o) => (
         <button key={o.v} data-goo-key={o.v} type="button" role="radio" aria-checked={pref === o.v} aria-label={o.label} title={o.label}
           data-active={pref === o.v} onClick={() => setPref(o.v)}>
           <o.Icon aria-hidden="true" />

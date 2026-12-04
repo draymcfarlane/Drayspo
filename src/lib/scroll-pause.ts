@@ -19,17 +19,21 @@ function scrollsPage(e: KeyboardEvent) {
   return keyDelta(e.key) !== 0 || e.key === "Home" || e.key === "End";
 }
 
-// Stops wheel, touch and key scrolling until the returned release is called.
-export function pauseScroll() {
-  const blockWheel = (e: WheelEvent) => { if (!e.ctrlKey && e.cancelable) e.preventDefault(); };
-  const blockTouch = (e: TouchEvent) => { if (e.cancelable) e.preventDefault(); };
+// Number of holds in force; the smooth-scroll controller hears only the first pause and the last release.
+let holds = 0;
+
+// Stops wheel, touch and key scrolling until the returned release is called; `allow` may keep scrolling inside itself.
+export function pauseScroll(allow?: Element | null) {
+  const inside = (e: Event) => !!allow && e.target instanceof Node && allow.contains(e.target);
+  const blockWheel = (e: WheelEvent) => { if (!e.ctrlKey && e.cancelable && !inside(e)) e.preventDefault(); };
+  const blockTouch = (e: TouchEvent) => { if (e.cancelable && !inside(e)) e.preventDefault(); };
   const blockKey = (e: KeyboardEvent) => { if (scrollsPage(e)) e.preventDefault(); };
   const options = { passive: false, capture: true } as const;
   window.addEventListener("wheel", blockWheel, options);
   window.addEventListener("touchmove", blockTouch, options);
   window.addEventListener("keydown", blockKey, true);
   // The smooth-scroll controller drops its own momentum when it hears this.
-  window.dispatchEvent(new Event(SCROLL_PAUSE_EVENT));
+  if (holds++ === 0) window.dispatchEvent(new Event(SCROLL_PAUSE_EVENT));
   let released = false;
   return () => {
     if (released) return;
@@ -37,6 +41,6 @@ export function pauseScroll() {
     window.removeEventListener("wheel", blockWheel, options);
     window.removeEventListener("touchmove", blockTouch, options);
     window.removeEventListener("keydown", blockKey, true);
-    window.dispatchEvent(new Event(SCROLL_RESUME_EVENT));
+    if (--holds === 0) window.dispatchEvent(new Event(SCROLL_RESUME_EVENT));
   };
 }

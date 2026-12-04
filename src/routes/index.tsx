@@ -19,6 +19,7 @@ import { SCROLL_PAUSE_EVENT, SCROLL_RESUME_EVENT } from "@/lib/scroll-pause";
 import { CategoryPull, type CategoryPullHandle } from "@/components/CategoryPull";
 import { NextCategoryLink } from "@/components/NextCategoryLink";
 import { travelDir } from "@/lib/category-pull";
+import { followEnd } from "@/lib/follow-end";
 
 // Default copy used for route metadata.
 const c = defaultConfig.content;
@@ -71,15 +72,21 @@ function Page() {
   const landAtEnd = useRef<string | null>(null);
   // Repeats the landing of the latest switch, for the flood to call just before it reveals the view.
   const reland = useRef<(() => void) | null>(null);
+  // Set by the phone menu when a category is picked in it: closes the menu once the flood has taken over.
+  const menuHandoff = useRef<(() => void) | null>(null);
   // Swap views instantly without motion, otherwise under the cover of the liquid flood.
   useLayoutEffect(() => {
     if (view.categoryId === shownId) return;
     const next = view.categoryId;
     const overlay = pull.current;
-    if (!motion || !overlay) { setShownId(next); return; }
+    const handoff = menuHandoff.current;
+    menuHandoff.current = null;
+    if (!motion || !overlay) { setShownId(next); handoff?.(); return; }
     let live = true;
     const label = categories.find((category) => category.id === next)?.label ?? "";
-    overlay.flood(travelDir(categories, shownId, next), label, () => { reland.current = null; if (live) setShownId(next); }, () => reland.current?.());
+    overlay.flood(travelDir(categories, shownId, next), label, () => { reland.current = null; if (live) setShownId(next); }, () => reland.current?.(),
+      // The open menu is the same liquid, so the flood starts covered and the menu leaves once it shows.
+      handoff ? { covered: true, onTakeover: handoff } : undefined);
     return () => { live = false; };
   }, [view.categoryId, shownId, motion]);
   // Position the viewport for each navigation once the right view is mounted.
@@ -91,6 +98,7 @@ function Page() {
     lastShown.current = shownId;
     const target = view.sectionId ? document.getElementById(view.sectionId) : null;
     const timers: ReturnType<typeof setTimeout>[] = [];
+    let stopFollowing: (() => void) | undefined;
     if (!opened.current) {
       opened.current = true;
       resetToHome();
@@ -100,6 +108,7 @@ function Page() {
       const toEnd = () => scrollToTarget(document.documentElement.scrollHeight, false);
       toEnd();
       timers.push(setTimeout(toEnd, 150));
+      stopFollowing = followEnd(toEnd);
       reland.current = toEnd;
     } else if (switched) {
       const toStart = () => scrollToTarget(target ?? 0, false);
@@ -115,7 +124,7 @@ function Page() {
       void import("gsap/ScrollTrigger").then(({ ScrollTrigger }) => ScrollTrigger.refresh());
     };
     timers.push(setTimeout(refresh, 400));
-    return () => timers.forEach(clearTimeout);
+    return () => { stopFollowing?.(); timers.forEach(clearTimeout); };
   }, [ready, shownId, nav.n]);
   useLayoutEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -179,7 +188,7 @@ function Page() {
       </main>
       <SiteFooter />
       <ThemeToggle />
-      <SideNav categories={categories} activeId={view.categoryId} shownId={shownId} />
+      <SideNav categories={categories} activeId={view.categoryId} shownId={shownId} menuHandoff={menuHandoff} />
       <CategoryPull
         ref={pull} categories={categories} currentId={shownId} enabled={ready} motion={motion}
         onPull={(dir, target) => { landAtEnd.current = dir < 0 ? target.id : null; window.location.hash = target.id; }}

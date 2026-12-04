@@ -170,3 +170,19 @@ describe("category pull", () => {
     expect(pullBand(0, -1, H).bottom).toBe(-40);
   });
 });
+
+describe("a flood that starts covered", () => {
+  it("pauses and swaps at once, skips the cover, then lands and resumes at the drain", async () => {
+    const { startFlood, floodFrame, pullBand, FLOOD_HOLD_MS } = await import("./category-pull");
+    const calls: string[] = [];
+    const hooks = { pause: () => calls.push("pause"), swap: () => calls.push("swap"), land: () => calls.push("land"), resume: () => calls.push("resume") };
+    const flood = startFlood(1, pullBand(0, 1, 800), 0, hooks, true);
+    expect(calls).toEqual(["pause", "swap"]);
+    expect(flood.phase).toBe("hold");
+    // The screen is covered from the very first frame.
+    expect(floodFrame(flood, 0, 800).band.top).toBeLessThan(0);
+    floodFrame(flood, FLOOD_HOLD_MS, 800);
+    expect(flood.phase).toBe("drain");
+    expect(calls).toEqual(["pause", "swap", "land", "resume"]);
+  });
+});
