@@ -94,3 +94,14 @@ export function pauseOffscreen(): () => void {
   els.filter((el) => !el.classList.contains("side-nav")).forEach((el) => io.observe(el));
   return () => io.disconnect();
 }
+
+// While a full-screen overlay hides the page, its own animations and the background have nothing to show.
+const covers = new Set<string>();
+export function setCovered(who: string, on: boolean) {
+  if (on) covers.add(who); else covers.delete(who);
+  if (covers.size) document.documentElement.dataset["covered"] = "true";
+  else delete document.documentElement.dataset["covered"];
+}
+export function pageCovered() {
+  return covers.size > 0;
+}

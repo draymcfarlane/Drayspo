@@ -13,13 +13,15 @@ import { deliverFile, loadResume, resumeFileName } from "@/lib/resume";
 export function ResumeButton({
   url,
   name,
+  fileName,
   className = "",
 }: {
   url: string;
   name: string;
+  fileName?: string | undefined;
   className?: string;
 }) {
-  const filename = resumeFileName(name);
+  const filename = resumeFileName(name, fileName);
   const blob = useRef<Blob | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);

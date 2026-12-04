@@ -3,7 +3,8 @@ import { useConfig } from "@/config/ConfigProvider";
 import type { Category } from "@/config/schema";
 import { THEME_OPTIONS } from "@/components/ThemeToggle";
 import { bandPath, dropAt } from "@/lib/category-pull";
-import { perfMode } from "@/lib/perf";
+import { perfMode, setCovered } from "@/lib/perf";
+import { gooStrip, setRect } from "@/lib/goo-strip";
 import { MENU_COVERED_TOP, MENU_COVER_MS, MENU_DRAIN_MS, MENU_FADE_MS, gradientLine, menuBand, menuRestTop } from "@/lib/site-menu";
 
 // Id the burger's aria-controls points at.
@@ -39,6 +40,9 @@ export function MobileMenu({ open, instant, motion, categories, activeId, links,
   const top = useRef<number | null>(null);
   const navRef = useRef<HTMLElement>(null);
   const pathRef = useRef<SVGPathElement>(null);
+  const insideRef = useRef<SVGPathElement>(null);
+  const filterRef = useRef<SVGFilterElement>(null);
+  const clipRef = useRef<SVGClipPathElement>(null);
   const dropsRef = useRef<SVGGElement>(null);
   const fillRef = useRef<SVGLinearGradientElement>(null);
 
@@ -48,15 +52,23 @@ export function MobileMenu({ open, instant, motion, categories, activeId, links,
     : (!motion || instant || phase === "closed" ? "closed" : "closing");
 
   useLayoutEffect(() => {
-    const setPhase = (next: Phase) => { phaseRef.current = next; setPhaseState(next); };
+    const setPhase = (next: Phase) => { phaseRef.current = next; setPhaseState(next); setCovered("menu", next === "opening" || next === "open"); };
     const draw = (now: number, from: number, to: number, k: number) => {
       const w = window.innerWidth, h = window.innerHeight, t = now / 1000;
       const band = menuBand(from, to, k, h);
       top.current = band.top;
-      pathRef.current?.setAttribute("d", bandPath(band, w, h, t));
+      const d = bandPath(band, w, h, t);
+      pathRef.current?.setAttribute("d", d);
+      if (insideRef.current) {
+        insideRef.current.setAttribute("d", d);
+        const strip = gooStrip(band, w, h);
+        setRect(filterRef.current, strip.filter);
+        const [a, z] = clipRef.current?.children ?? [];
+        setRect(a, strip.inside[0]); setRect(z, strip.inside[1]);
+      }
       dropsRef.current?.querySelectorAll("circle").forEach((circle, i) => {
-        const d = dropAt(band, i, DROPS.length, w, t);
-        circle.setAttribute("cx", d.cx.toFixed(1)); circle.setAttribute("cy", d.cy.toFixed(1)); circle.setAttribute("r", d.r.toFixed(1));
+        const drop = dropAt(band, i, DROPS.length, w, t);
+        circle.setAttribute("cx", drop.cx.toFixed(1)); circle.setAttribute("cy", drop.cy.toFixed(1)); circle.setAttribute("r", drop.r.toFixed(1));
       });
       const line = gradientLine(w, h, FILL_ANGLE);
       for (const [name, value] of Object.entries(line)) fillRef.current?.setAttribute(name, value.toFixed(1));
@@ -88,6 +100,9 @@ export function MobileMenu({ open, instant, motion, categories, activeId, links,
     return run(menuRestTop(window.innerHeight), MENU_FADE_MS, MENU_DRAIN_MS, "closed");
   }, [open, motion, instant]);
 
+  // Release the page's paused animations if the menu unmounts while it covers the screen.
+  useEffect(() => () => setCovered("menu", false), []);
+
   // Opening moves focus to the current category.
   useEffect(() => {
     if (open) navRef.current?.querySelector<HTMLElement>("[aria-current='page']")?.focus({ preventScroll: true });
@@ -111,11 +126,13 @@ export function MobileMenu({ open, instant, motion, categories, activeId, links,
                   <stop offset="0.52" stopColor="var(--menu-via)" />
                   <stop offset="1" stopColor="var(--menu-to)" />
                 </linearGradient>
-                <filter id="site-menu-goo" x="-20%" y="-20%" width="140%" height="140%">
+                <filter ref={filterRef} id="site-menu-goo" filterUnits="userSpaceOnUse" x="0" y="0" width="0" height="0">
                   <feGaussianBlur stdDeviation="12" />
                   <feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 26 -11" />
                 </filter>
+                <clipPath ref={clipRef} id="site-menu-inside"><rect /><rect /></clipPath>
               </defs>
+              {!lite && <path ref={insideRef} fill="url(#site-menu-fill)" clipPath="url(#site-menu-inside)" />}
               {/* Lite mode keeps the wave but drops the goo filter and the droplets, as the pull does. */}
               <g {...(lite ? {} : { filter: "url(#site-menu-goo)" })}>
                 <path ref={pathRef} fill="url(#site-menu-fill)" />

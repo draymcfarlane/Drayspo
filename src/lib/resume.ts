@@ -8,7 +8,16 @@ export function isPdfBytes(buffer: ArrayBuffer): boolean {
 }
 
 /** "Dray McFarlane" -> "Dray-McFarlane-Resume.pdf" */
-export function resumeFileName(name: string): string {
+export function resumeFileName(name: string, custom?: string): string {
+  const cleaned = custom
+    ?.replace(/[\\/:*?"<>|\u0000-\u001F\u007F]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[. ]+$/g, "");
+  if (cleaned && cleaned.replace(/\.pdf$/i, "").trim()) {
+    return /\.pdf$/i.test(cleaned) ? cleaned : `${cleaned}.pdf`;
+  }
+
   const clean = name
     .trim()
     .replace(/[^A-Za-z0-9\s-]/g, "")

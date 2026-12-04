@@ -117,6 +117,7 @@ export const configSchema = z.object({
     location: z.string(),
     email: z.string(),
     links: z.array(z.object({ label: z.string(), url: z.string() })),
+    resumeFileName: z.string().optional(),
     about: z.string(),
     experience: z.array(
       z.object({

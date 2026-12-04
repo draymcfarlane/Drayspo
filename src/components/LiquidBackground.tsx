@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useAppReady } from "@/lib/app-ready";
 import { useConfig } from "@/config/ConfigProvider";
-import { perfMode } from "@/lib/perf";
+import { pageCovered, perfMode } from "@/lib/perf";
 
 // Fragment shader that blends drifting color blobs into the page backdrop.
 const frag = /* glsl */ `
@@ -84,9 +84,14 @@ export function LiquidBackground() {
       const onMove = (e: PointerEvent) => { target[0] = e.clientX / window.innerWidth; target[1] = 1 - e.clientY / window.innerHeight; };
       window.addEventListener("pointermove", onMove);
       let t = 0; let last = performance.now(); let painted = false;
+      // On phones the blobs hold still while the page scrolls, so scrolling never waits on a canvas frame.
+      let scrolledAt = 0;
+      const onScroll = () => { scrolledAt = performance.now(); };
+      if (mobile) window.addEventListener("scroll", onScroll, { passive: true });
       const loop = (now: number) => {
         raf = requestAnimationFrame(loop);
         if (now - last < 1000 / 30) return; // cap 30fps: the blobs drift slowly, so more frames buy nothing
+        if (painted && (pageCovered() || now - scrolledAt < 250)) { last = now; return; }
         if (perfMode() === "lite") { // lite: one still frame
           renderer.render({ scene: mesh });
           if (!painted) { painted = true; host.current?.setAttribute("data-painted", "true"); }
@@ -125,6 +130,7 @@ export function LiquidBackground() {
         cancelAnimationFrame(raf);
         window.removeEventListener("resize", resize);
         window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("scroll", onScroll);
         document.removeEventListener("visibilitychange", onVis);
         window.removeEventListener("perf-mode", onPerf);
         gl.getExtension("WEBGL_lose_context")?.loseContext();

@@ -26,6 +26,11 @@ it("accepts a release with optional notes", () => {
 });
 
 // Builds a config with the given section order, hidden sections and categories.
+it("accepts an optional resume download filename and keeps older content valid", () => {
+  expect(configSchema.parse({ ...json, content: { ...json.content, resumeFileName: "Dray McFarlane CV" } }).content.resumeFileName).toBe("Dray McFarlane CV");
+  expect(configSchema.parse(json).content.resumeFileName).toBeUndefined();
+});
+
 function layout(sectionOrder: SectionId[], hiddenSections: SectionId[], categories: Category[]) {
   return configSchema.parse({ ...json, layout: { sectionOrder, hiddenSections, categories } });
 }

@@ -6,7 +6,8 @@ import {
   neighbour, pullBand, pullFrame, pullInput, resetPull, startFlood, syncEdges, type Band, type Flood, type PullDir,
 } from "@/lib/category-pull";
 import { keyBelongsToControl, pauseScroll } from "@/lib/scroll-pause";
-import { perfMode } from "@/lib/perf";
+import { perfMode, setCovered } from "@/lib/perf";
+import { gooStrip, setRect } from "@/lib/goo-strip";
 
 // Lets the page play the flood around a category swap and land the new view before it is revealed.
 // `covered` starts the flood with the screen already hidden (the phone menu is the same liquid);
@@ -46,13 +47,16 @@ export function CategoryPull({ ref, categories, currentId, enabled, motion, onPu
   const pending = useRef(0);
   // Releases the scroll pause held while a flood covers the page.
   const release = useRef<(() => void) | null>(null);
-  const resumeScroll = () => { release.current?.(); release.current = null; };
+  const resumeScroll = () => { release.current?.(); release.current = null; setCovered("pull", false); };
   // Runs once the flood that started covered is on screen.
   const takeover = useRef<(() => void) | null>(null);
   const raf = useRef(0);
   const caption = useRef<Caption>({ text: "", arrow: "none" });
   const drawn = useRef<Caption>({ text: "", arrow: "none" });
   const pathRef = useRef<SVGPathElement>(null);
+  const insideRef = useRef<SVGPathElement>(null);
+  const filterRef = useRef<SVGFilterElement>(null);
+  const clipRef = useRef<SVGClipPathElement>(null);
   const dropsRef = useRef<SVGGElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const labelRef = useRef<HTMLDivElement>(null);
@@ -63,10 +67,18 @@ export function CategoryPull({ ref, categories, currentId, enabled, motion, onPu
   // Writes the current band, droplets and label straight to the DOM.
   const draw = (now: number, w: number, h: number) => {
     const b = band.current, t = now / 1000;
-    pathRef.current?.setAttribute("d", bandPath(b, w, h, t));
+    const d = bandPath(b, w, h, t);
+    pathRef.current?.setAttribute("d", d);
+    if (insideRef.current) {
+      insideRef.current.setAttribute("d", d);
+      const strip = gooStrip(b, w, h);
+      setRect(filterRef.current, strip.filter);
+      const [a, z] = clipRef.current?.children ?? [];
+      setRect(a, strip.inside[0]); setRect(z, strip.inside[1]);
+    }
     dropsRef.current?.querySelectorAll("circle").forEach((circle, i) => {
-      const d = dropAt(b, i, DROPS.length, w, t);
-      circle.setAttribute("cx", d.cx.toFixed(1)); circle.setAttribute("cy", d.cy.toFixed(1)); circle.setAttribute("r", d.r.toFixed(1));
+      const drop = dropAt(b, i, DROPS.length, w, t);
+      circle.setAttribute("cx", drop.cx.toFixed(1)); circle.setAttribute("cy", drop.cy.toFixed(1)); circle.setAttribute("r", drop.r.toFixed(1));
     });
     const bar = barRef.current;
     if (bar) {
@@ -131,7 +143,7 @@ export function CategoryPull({ ref, categories, currentId, enabled, motion, onPu
       caption.current = { text: label, arrow: dir > 0 ? "down" : "up" };
       pending.current = 0;
       flood.current = startFlood(dir, from, performance.now(), {
-        pause: () => { release.current ??= pauseScroll(); }, swap, land, resume: resumeScroll,
+        pause: () => { release.current ??= pauseScroll(); setCovered("pull", true); }, swap, land, resume: resumeScroll,
       }, covered);
       takeover.current = options?.onTakeover ?? null;
       start();
@@ -216,11 +228,13 @@ export function CategoryPull({ ref, categories, currentId, enabled, motion, onPu
               <stop offset="0.5" stopColor="#9333EA" />
               <stop offset="1" stopColor="#EC4899" />
             </linearGradient>
-            <filter id="category-pull-goo" x="-20%" y="-20%" width="140%" height="140%">
+            <filter ref={filterRef} id="category-pull-goo" filterUnits="userSpaceOnUse" x="0" y="0" width="0" height="0">
               <feGaussianBlur stdDeviation="12" />
               <feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 26 -11" />
             </filter>
+            <clipPath ref={clipRef} id="category-pull-inside"><rect /><rect /></clipPath>
           </defs>
+          {!lite && <path ref={insideRef} fill="url(#category-pull-fill)" clipPath="url(#category-pull-inside)" />}
           {/* Lite mode keeps the wave band but drops the goo filter and the droplets. */}
           <g {...(lite ? {} : { filter: "url(#category-pull-goo)" })}>
             <path ref={pathRef} fill="url(#category-pull-fill)" />

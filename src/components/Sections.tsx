@@ -82,7 +82,7 @@ export function Hero() {
           if (contact) scrollToTarget(contact, intensity > 0);
           else window.location.hash = "contact";
         }}><span>Get in touch</span><ArrowRight size={18} strokeWidth={2.25} aria-hidden="true" /></a></Button></LiquidDrop>
-        {resume && <LiquidDrop index={1} className="action-slot"><ResumeButton url={resume.url} name={c.name} /></LiquidDrop>}
+        {resume && <LiquidDrop index={1} className="action-slot"><ResumeButton url={resume.url} name={c.name} fileName={c.resumeFileName} /></LiquidDrop>}
       </LiquidGroup>
       </div>
       <HoloCard />
@@ -264,7 +264,7 @@ export function Contact() {
             <span className="copy-state" data-visible={copied}><Check size={16} /><span>Copied</span></span>
           </span>
         </Button></LiquidDrop>
-        {resume && <LiquidDrop index={2} className="action-slot"><ResumeButton url={resume.url} name={c.name} /></LiquidDrop>}
+        {resume && <LiquidDrop index={2} className="action-slot"><ResumeButton url={resume.url} name={c.name} fileName={c.resumeFileName} /></LiquidDrop>}
       </LiquidGroup>
       <span className="sr-only" role="status">{copied ? "Email address copied" : ""}</span>
       <ul className="mt-10 flex flex-wrap gap-6">

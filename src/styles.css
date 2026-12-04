@@ -562,3 +562,12 @@ html:not(.lq-ready) body > :not(.intro-screen) { visibility: hidden; }
 /* Site-wide footer under every category view. */
 .site-footer { position: relative; z-index: 10; max-width: 72rem; margin-inline: auto; padding: 0 1.25rem 2.5rem; font-size: .875rem; color: var(--muted-foreground); }
 @media (width >= 48rem) { .site-footer { padding-inline: 2.5rem; } }
+
+/* A full-screen overlay hides the page: nothing under it needs to animate (src/lib/perf.ts setCovered). */
+[data-covered] :is(main, .side-nav, .theme-toggle, .scroll-cue) :is(*, *::before, *::after) { animation-play-state: paused !important; }
+/* Touch screens: entrances slide and fade without blurring every line. */
+@media (pointer: coarse) {
+  .lq-motion .lq-line > .lq-line-in, .lq-motion .lq-drop { filter: none !important; }
+}
+/* The scroll cue fades out once you scroll; its bounce stops with it. */
+.scroll-cue[data-hidden="true"] { animation: none; }

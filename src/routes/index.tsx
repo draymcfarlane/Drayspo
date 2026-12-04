@@ -140,7 +140,8 @@ function Page() {
   useEffect(() => (ready ? pauseOffscreen() : undefined), [ready, shownId]);
   const smooth = intensity > 0 && config.animation.enableParallax;
   useEffect(() => {
-    if (!smooth) return;
+    // Lenis smooths wheels; touch screens scroll natively, so it would only add a loop every frame.
+    if (!smooth || window.matchMedia("(pointer: coarse)").matches) return;
     let lenis: { raf: (t: number) => void; destroy: () => void } | undefined;
     let raf = 0;
     (async () => {
