@@ -1,6 +1,8 @@
 name: Publish to drayspo.com
 
 # Manual only: run from the Actions tab, or from Drayspo Studio's "Publish" button.
+# It first brings in Lovable's latest site code (sync-upstream.yml), so an approved design
+# can't miss a Publish. If that sync fails, it still publishes with the site code already on main.
 # Content comes from content/live.json on the "content" branch, which Studio writes
 # only when you press Publish. Drafts (content/draft.json) never ship.
 # When live.json carries release.version (Studio's versioned Publish), a release
@@ -18,7 +20,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  sync:
+    uses: ./.github/workflows/sync-upstream.yml
+    permissions:
+      contents: write
+    secrets: inherit
+
   build:
+    needs: sync
+    # A failed sync must not block publishing content, so build runs unless the run was cancelled.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.release.outputs.sha }}
@@ -29,6 +40,14 @@ jobs:
         with:
           ref: main
           persist-credentials: false
+
+      - name: Warn when the site code couldn't be synced
+        if: needs.sync.result != 'success'
+        env:
+          SYNC_RESULT: ${{ needs.sync.result }}
+        run: |
+          echo "::warning::Couldn't bring in Lovable's latest site code (sync: $SYNC_RESULT). Publishing with the site code already on main."
+          echo "### Published with the site code already on main: the sync from Lovable didn't succeed ($SYNC_RESULT)." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check the site has been synced
         run: |
@@ -96,6 +115,8 @@ jobs:
 
   deploy:
     needs: build
+    # Spelled out because a failed sync two jobs up would otherwise skip the deploy.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -106,7 +127,7 @@ jobs:
 
   release:
     needs: [build, deploy]
-    if: needs.build.outputs.version != ''
+    if: ${{ !cancelled() && needs.deploy.result == 'success' && needs.build.outputs.version != '' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

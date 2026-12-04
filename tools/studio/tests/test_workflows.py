@@ -58,3 +58,40 @@ def test_bat_installer_is_gone():
 
 def test_studio_holds_the_mutex_the_installer_checks():
     assert "DrayspoStudioRunning" in (STUDIO / "studio.py").read_text(encoding="utf-8")
+
+
+def workflow(name: str) -> dict:
+    return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+
+
+def triggers(doc: dict) -> dict:
+    # YAML 1.1 reads the bare key `on` as True.
+    return doc.get("on", doc.get(True)) or {}
+
+
+def test_sync_from_lovable_can_be_run_by_publish():
+    on = triggers(workflow("sync-upstream.yml"))
+    assert "workflow_call" in on
+    assert "workflow_dispatch" in on and "schedule" in on
+
+
+def test_publish_syncs_lovable_code_before_building():
+    # Regression (site v1.0): Publish built main before Lovable's approved design had been synced.
+    jobs = workflow("publish.yml")["jobs"]
+    sync = jobs["sync"]
+    assert sync["uses"] == "./.github/workflows/sync-upstream.yml"
+    assert sync["permissions"]["contents"] == "write"
+    assert sync["secrets"] == "inherit"
+    assert jobs["build"]["needs"] == "sync"
+    assert "!cancelled()" in jobs["build"]["if"]
+
+
+def test_a_failed_sync_still_publishes_content_from_main():
+    jobs = workflow("publish.yml")["jobs"]
+    assert "Warn when the site code couldn't be synced" in steps("build")
+    warn = next(s for s in jobs["build"]["steps"] if s.get("name") == "Warn when the site code couldn't be synced")
+    assert "needs.sync.result" in warn["if"]
+    # A failed ancestor would otherwise skip these jobs through the implicit success() check.
+    assert "!cancelled()" in jobs["deploy"]["if"] and "needs.build.result == 'success'" in jobs["deploy"]["if"]
+    assert "!cancelled()" in jobs["release"]["if"] and "needs.deploy.result == 'success'" in jobs["release"]["if"]
+    assert "needs.build.outputs.version != ''" in jobs["release"]["if"]

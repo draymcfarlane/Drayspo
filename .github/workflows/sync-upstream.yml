@@ -6,6 +6,7 @@ on:
   schedule:
     - cron: "17 */6 * * *" # every 6 hours
   workflow_dispatch:
+  workflow_call: # Publish runs this first, so it always builds Lovable's latest site code.
 
 permissions:
   contents: write
