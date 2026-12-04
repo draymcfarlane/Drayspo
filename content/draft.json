@@ -454,14 +454,15 @@
         "id": "services",
         "label": "Services"
       }
-    ]
+    ],
+    "resumeFileName": "Deonaundray McFarlane - Resume"
   },
   "polling": {
     "intervalSeconds": 30
   },
   "release": {
-    "version": "1.2",
+    "version": "1.3",
     "date": "2026-12-04",
-    "notes": "- Wording changes"
+    "notes": "Trying to resolve performance issues on mobile devices with category transitions."
   }
 }
