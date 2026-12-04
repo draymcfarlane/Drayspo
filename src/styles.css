@@ -116,7 +116,7 @@ html.lenis, html.lenis body { height: auto; }
 .lenis-smooth { scroll-behavior: auto !important; }
 
 /* ---- Native page scrollbar hidden; replaced by the floating pill in SideNav ---- */
-html { scrollbar-width: none; }
+html { scrollbar-width: none; overscroll-behavior-y: none; }
 html::-webkit-scrollbar { display: none; }
 
 @keyframes float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(calc(var(--float, 4px) * -1)); } }
@@ -185,7 +185,7 @@ html::-webkit-scrollbar { display: none; }
 @utility timeline-dot { position: absolute; top: 0.3rem; left: -2rem; width: 1rem; height: 1rem; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--background), 0 0 20px var(--accent); @media (width >= 48rem) { left: -2.55rem; } }
 @utility skip-link { position: absolute; left: 1rem; top: -4rem; z-index: 50; padding: .5rem 1rem; border-radius: .5rem; background: var(--primary); color: var(--primary-foreground); &:focus { top: 1rem; } }
 @utility debug-panel { position: fixed; right: 1rem; bottom: 1rem; z-index: 60; font: 12px/1.6 ui-monospace, monospace; padding: .75rem 1rem; border-radius: .75rem; border: 1px solid var(--border); background: color-mix(in oklab, var(--c-bg) 85%, transparent);  max-width: 18rem; }
-@media (prefers-reduced-motion: reduce) { .intro-mark, .intro-bar > span, .side-nav, .nav-bubble, .scroll-pill, .theme-toggle button { animation: none !important; } .goo-indicator { filter: none !important; } .goo-indicator > span, .nav-bubble, .liquid-bg, .liquid-bg canvas { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { .intro-mark, .intro-bar > span, .side-nav, .nav-bubble, .nav-item, .scroll-pill, .theme-toggle button { animation: none !important; } .goo-indicator { filter: none !important; } .goo-indicator > span, .nav-bubble, .liquid-bg, .liquid-bg canvas { transition: none !important; } }
 @utility gh-card { padding: 1.75rem; border-radius: var(--radius-2xl); border: 1px solid var(--border); background: color-mix(in oklab, var(--card) 88%, transparent);  }
 @utility gh-cell {
   display: block; width: 15px; height: 15px; border-radius: 4px; background: color-mix(in oklab, var(--c-text) 8%, transparent); transition: transform .15s;
@@ -231,7 +231,7 @@ html::-webkit-scrollbar { display: none; }
   &[data-active="true"] { color: oklch(0.99 0 0); background: transparent; box-shadow: none; }
   &[data-active="true"]:hover { translate: none; scale: none; }
 }
-.side-nav[data-motion="false"], .side-nav[data-motion="false"] .nav-bubble, .side-nav[data-motion="false"] .goo-indicator { animation: none; }
+.side-nav[data-motion="false"], .side-nav[data-motion="false"] .nav-bubble, .side-nav[data-motion="false"] .nav-item, .side-nav[data-motion="false"] .goo-indicator { animation: none; }
 .side-nav[data-motion="false"] .nav-bubble { transition: none; translate: none; scale: none; }
 @utility scroll-pill {
   position: fixed; right: 6px; top: 0; width: 6px; border-radius: 999px; z-index: 50; cursor: grab; touch-action: none;
@@ -404,7 +404,7 @@ html.lq-ready .liquid-bg { opacity: 1; }
 .liquid-bg canvas { opacity: 0; transition: opacity 1.1s cubic-bezier(.33,0,.2,1); }
 .liquid-bg[data-painted="true"] canvas { opacity: 1; }
 
-html:not(.lq-ready) :is(.holo-wave,.holo-sheen,.holo-chip,.nav-bubble,.goo-indicator,.shimmer,.vinyl-record,.equalizer i,.note-float,.notebook-caret,.scroll-cue,.pill) { animation-play-state: paused !important; }
+html:not(.lq-ready) :is(.holo-wave,.holo-sheen,.holo-chip,.nav-bubble,.nav-item,.goo-indicator,.shimmer,.vinyl-record,.equalizer i,.note-float,.notebook-caret,.scroll-cue,.pill) { animation-play-state: paused !important; }
 @media (width < 48rem) {
   .intro-mark { font-size: 2rem; }
   .lq-motion .side-nav { transition: clip-path .5s cubic-bezier(.22,1,.36,1), opacity .35s ease, visibility 0s linear; }
@@ -453,20 +453,25 @@ html:not(.lq-ready) body > :not(.intro-screen) { visibility: hidden; }
 [data-perf="lite"] .goo-indicator, [data-perf="lite"] .card-goo { filter: none !important; }
 [data-perf="lite"] .goo-indicator > .goo-tail { display: none; }
 [data-perf="lite"] :is(*, *::before, *::after) { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
-[data-perf="lite"] :is(.holo-wave, .holo-sheen, .pill, .note-float, .holo-chip, .nav-bubble, .goo-indicator, .notebook-caret), [data-perf="lite"] .shimmer::after { animation: none !important; }
+[data-perf="lite"] :is(.holo-wave, .holo-sheen, .pill, .note-float, .holo-chip, .nav-bubble, .nav-item, .goo-indicator, .notebook-caret), [data-perf="lite"] .shimmer::after { animation: none !important; }
 [data-perf="lite"].lq-motion .lq-line > .lq-line-in { filter: none !important; }
 [data-perf="lite"].lq-motion .lq-drop { filter: none !important; }
 
 /* ---- Category views ---- */
-.category-stage { transition: opacity .22s ease, filter .22s ease, translate .22s ease; }
-.category-stage[data-leaving="true"] { opacity: 0; filter: blur(10px); translate: 0 10px; pointer-events: none; }
 .category-view { min-height: 100svh; }
-.category-view[data-enter="true"] { animation: view-in .55s cubic-bezier(.22,1,.36,1); }
-@keyframes view-in { from { opacity: 0; filter: blur(12px); translate: 0 -12px; scale: .985; } }
-[data-perf="lite"] .category-stage[data-leaving="true"] { filter: none; }
-[data-perf="lite"] .category-view[data-enter="true"] { animation-name: view-in-lite; }
-@keyframes view-in-lite { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .category-stage { transition: none; } .category-view[data-enter="true"] { animation: none; } }
+/* Link to the next category at the end of each view. */
+.next-category { display: flex; justify-content: center; padding: 1.5rem 0 4.5rem; }
+.next-category-link { display: inline-flex; align-items: center; gap: .5rem; padding: .7rem 1.4rem; border-radius: 999px; font-size: .9rem; font-weight: 600; color: var(--c-primary); background: color-mix(in oklab, var(--card) 72%, transparent); background-clip: padding-box; box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-text) 14%, transparent); transition: color .3s ease, background-color .3s ease; }
+.next-category-link:hover, .next-category-link:focus-visible { color: oklch(0.99 0 0); background: var(--c-primary); }
+.next-category-link:focus-visible { outline: 2px solid var(--c-primary); outline-offset: 3px; }
+.next-category-link svg { flex: none; }
+/* Liquid overlay for pulling to, and flooding into, the neighbouring category (src/components/CategoryPull.tsx). */
+.category-pull { position: fixed; inset: 0; z-index: 65; overflow: hidden; pointer-events: none; }
+.category-pull-liquid { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.category-pull-bar { position: absolute; inset-inline: 0; background: var(--c-primary); }
+.category-pull-label { position: absolute; inset-inline: 0; display: flex; align-items: center; justify-content: center; gap: .4rem; font: 700 30px/1.1 var(--font-heading); letter-spacing: -.01em; color: oklch(1 0 0); text-shadow: 0 2px 16px rgba(60, 10, 120, .35); will-change: transform, opacity; }
+.category-pull-label svg { flex: none; filter: drop-shadow(0 2px 8px rgba(60, 10, 120, .35)); }
+.category-pull-label:not([data-arrow="up"]) .category-pull-up, .category-pull-label:not([data-arrow="down"]) .category-pull-down { display: none; }
 
 /* Section links listed under the active category pill. */
 .nav-sections { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: flex-end; gap: .1rem; padding: .4rem .85rem; border-radius: 14px; background: color-mix(in oklab, var(--card) 92%, transparent); background-clip: padding-box; box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-text) 10%, transparent); animation: nav-sections-in .35s cubic-bezier(.22,1,.36,1); }
@@ -484,6 +489,9 @@ html:not(.lq-ready) body > :not(.intro-screen) { visibility: hidden; }
 .nav-dot { display: none; }
 @media (width >= 48rem) {
   .nav-item { display: block; position: relative; }
+  /* The pill and its section list bob as one, so the list follows its pill's idle motion. */
+  .side-nav .nav-item { animation: wave-bob 3.2s ease-in-out infinite; animation-delay: var(--bob-delay, 0s); }
+  .side-nav .nav-item > .nav-bubble { animation: none; }
   .side-nav .nav-bubble { display: flex; width: 6.5rem; font-size: .8125rem; text-align: center; }
   /* Section links sit left of the active pill, out of the flow so the pills never shift. */
   .nav-sections { position: absolute; right: calc(100% + 14px); top: 50%; transform: translateY(-50%); gap: 0; padding: 0 1rem 0 0; border-radius: 0; background: none; box-shadow: none; }
@@ -499,9 +507,7 @@ html:not(.lq-ready) body > :not(.intro-screen) { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .nav-dot { transition: none; } }
 
 /* Tools: note cards on the GitHub card glass, optionally split into named groups. */
-.tool-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
-@media (width >= 48rem) { .tool-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (width >= 64rem) { .tool-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1.25rem; }
 .tool-groups { display: flex; flex-direction: column; gap: 2.5rem; }
 .tool-group-heading { margin-bottom: 1rem; font-family: var(--font-heading); font-size: 1.125rem; font-weight: 600; color: var(--muted-foreground); }
 .tool-card { display: flex; flex-direction: column; height: 100%; padding: 1.5rem; transition: border-color .3s, background .3s; }

@@ -15,6 +15,10 @@ import { Thoughts } from "@/components/ThoughtsSection";
 import { Tools } from "@/components/ToolsSection";
 import { resolveHash } from "@/lib/view-hash";
 import { scrollToTarget } from "@/lib/scroll-to";
+import { SCROLL_PAUSE_EVENT, SCROLL_RESUME_EVENT } from "@/lib/scroll-pause";
+import { CategoryPull, type CategoryPullHandle } from "@/components/CategoryPull";
+import { NextCategoryLink } from "@/components/NextCategoryLink";
+import { travelDir } from "@/lib/category-pull";
 
 // Default copy used for route metadata.
 const c = defaultConfig.content;
@@ -41,8 +45,6 @@ export const Route = createFileRoute("/")({
 
 // Maps each configurable section id to its component.
 const MAP: Record<SectionId, () => React.JSX.Element> = { hero: Hero, about: About, experience: Experience, projects: Projects, github: GitHub, tools: Tools, music: Music, thoughts: Thoughts, skills: Skills, contact: Contact };
-// How long the outgoing category view takes to dissolve before the next one mounts.
-const VIEW_FADE_MS = 240;
 
 // Renders the active category view and owns the smooth-scroll controller.
 function Page() {
@@ -61,16 +63,25 @@ function Page() {
   }, []);
   const view = useMemo(() => resolveHash(nav.hash, categories), [nav.hash, categories]);
   const [shownId, setShownId] = useState(view.categoryId);
-  const [leaving, setLeaving] = useState(false);
-  const [entering, setEntering] = useState(false);
-  // Swap views instantly without motion, otherwise dissolve the old one first.
+  // Motion is on only with a non-zero intensity and no reduced-motion preference.
+  const [reduced, setReduced] = useState(false);
+  const motion = ready && intensity > 0 && !reduced;
+  const pull = useRef<CategoryPullHandle>(null);
+  // Names the category a pull upwards should open at its end rather than its top.
+  const landAtEnd = useRef<string | null>(null);
+  // Repeats the landing of the latest switch, for the flood to call just before it reveals the view.
+  const reland = useRef<(() => void) | null>(null);
+  // Swap views instantly without motion, otherwise under the cover of the liquid flood.
   useLayoutEffect(() => {
-    if (view.categoryId === shownId) { setLeaving(false); return; }
-    if (!ready || intensity <= 0) { setEntering(false); setShownId(view.categoryId); return; }
-    setLeaving(true);
-    const timer = setTimeout(() => { setEntering(true); setShownId(view.categoryId); setLeaving(false); }, VIEW_FADE_MS);
-    return () => clearTimeout(timer);
-  }, [view.categoryId, shownId, ready, intensity]);
+    if (view.categoryId === shownId) return;
+    const next = view.categoryId;
+    const overlay = pull.current;
+    if (!motion || !overlay) { setShownId(next); return; }
+    let live = true;
+    const label = categories.find((category) => category.id === next)?.label ?? "";
+    overlay.flood(travelDir(categories, shownId, next), label, () => { reland.current = null; if (live) setShownId(next); }, () => reland.current?.());
+    return () => { live = false; };
+  }, [view.categoryId, shownId, motion]);
   // Position the viewport for each navigation once the right view is mounted.
   const opened = useRef(false);
   const lastShown = useRef(shownId);
@@ -79,24 +90,36 @@ function Page() {
     const switched = lastShown.current !== shownId;
     lastShown.current = shownId;
     const target = view.sectionId ? document.getElementById(view.sectionId) : null;
+    const timers: ReturnType<typeof setTimeout>[] = [];
     if (!opened.current) {
       opened.current = true;
       resetToHome();
       if (target && !view.postId) scrollToTarget(target, false);
-    } else if (switched) scrollToTarget(target ?? 0, false);
+    } else if (switched && landAtEnd.current === shownId) {
+      // Images can still grow the page after mount, so land at the end twice.
+      const toEnd = () => scrollToTarget(document.documentElement.scrollHeight, false);
+      toEnd();
+      timers.push(setTimeout(toEnd, 150));
+      reland.current = toEnd;
+    } else if (switched) {
+      const toStart = () => scrollToTarget(target ?? 0, false);
+      toStart();
+      reland.current = toStart;
+    }
     else if (!view.postId) scrollToTarget(target ?? 0, intensity > 0);
+    landAtEnd.current = null;
     if (!switched) return;
     // New sections change the page height, so scroll-driven effects need fresh measurements.
     const refresh = () => {
       window.dispatchEvent(new Event("app:view-changed"));
       void import("gsap/ScrollTrigger").then(({ ScrollTrigger }) => ScrollTrigger.refresh());
     };
-    const timer = setTimeout(refresh, 400);
-    return () => clearTimeout(timer);
+    timers.push(setTimeout(refresh, 400));
+    return () => timers.forEach(clearTimeout);
   }, [ready, shownId, nav.n]);
   useLayoutEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const sync = () => document.documentElement.classList.toggle("lq-motion", intensity > 0 && !mq.matches);
+    const sync = () => { setReduced(mq.matches); document.documentElement.classList.toggle("lq-motion", intensity > 0 && !mq.matches); };
     sync(); mq.addEventListener("change", sync);
     return () => { mq.removeEventListener("change", sync); document.documentElement.classList.remove("lq-motion"); };
   }, [intensity]);
@@ -124,10 +147,15 @@ function Page() {
         l.scrollTo(detail.target, detail.immediate ? { immediate: true, force: true } : { duration: typeof detail.target === "number" ? 1.1 : 1.6 });
       };
       const viewChanged = () => l.resize();
+      // A flood holds the page still while it covers the swap.
+      const pause = () => l.stop();
+      const resume = () => l.start();
+      window.addEventListener(SCROLL_PAUSE_EVENT, pause);
+      window.addEventListener(SCROLL_RESUME_EVENT, resume);
       window.addEventListener("app:scroll-to-section", scrollToSection);
       window.addEventListener("app:view-changed", viewChanged);
       const destroy = l.destroy.bind(l);
-      l.destroy = () => { window.removeEventListener("app:scroll-to-section", scrollToSection); window.removeEventListener("app:view-changed", viewChanged); destroy(); };
+      l.destroy = () => { window.removeEventListener("app:scroll-to-section", scrollToSection); window.removeEventListener("app:view-changed", viewChanged); window.removeEventListener(SCROLL_PAUSE_EVENT, pause); window.removeEventListener(SCROLL_RESUME_EVENT, resume); destroy(); };
       l.on("scroll", ScrollTrigger.update);
       lenis = l;
       const loop = (t: number) => { l.raf(t); raf = requestAnimationFrame(loop); };
@@ -143,14 +171,19 @@ function Page() {
       <GooeyDefs />
       <LiquidBackground />
       <a href="#main" className="skip-link">Skip to content</a>
-      <main id="main" className="category-stage relative z-10 mx-auto max-w-6xl px-5 md:px-10 overflow-x-clip" data-leaving={leaving}>
-        <div key={shownId ?? "none"} className="category-view" data-enter={entering}>
+      <main id="main" className="category-stage relative z-10 mx-auto max-w-6xl px-5 md:px-10 overflow-x-clip">
+        <div key={shownId ?? "none"} className="category-view">
           {shown?.sections.map((s) => { const C = MAP[s]; return <C key={s} />; })}
+          <NextCategoryLink categories={categories} currentId={shownId} />
         </div>
       </main>
       <SiteFooter />
       <ThemeToggle />
       <SideNav categories={categories} activeId={view.categoryId} shownId={shownId} />
+      <CategoryPull
+        ref={pull} categories={categories} currentId={shownId} enabled={ready} motion={motion}
+        onPull={(dir, target) => { landAtEnd.current = dir < 0 ? target.id : null; window.location.hash = target.id; }}
+      />
       <DebugPanel />
     </>
   );

@@ -114,11 +114,10 @@ export function SideNav({ categories, activeId, shownId }: { categories: readonl
         {categories.map((category, i) => {
           const active = i === activeIndex;
           return (
-            <div className="nav-item" key={category.id}>
+            <div className="nav-item" key={category.id} style={{ ["--bob-delay" as string]: `${-i * 0.35}s` }}>
               <a
                 data-goo-key={category.id} href={`#${category.id}`} onClick={openCategory(category.id)} className="nav-bubble" data-active={active}
                 aria-current={active ? "page" : undefined}
-                style={{ ["--bob-delay" as string]: `${-i * 0.35}s` }}
               >
                 {category.label}
               </a>

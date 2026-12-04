@@ -42,7 +42,7 @@ function ToolCard({ tool, index }: { tool: Tool; index: number }) {
           </span>
         </span>
         <span className="tool-name">{tool.name}</span>
-        {tool.note && <span className="tool-note line-clamp-3">{tool.note}</span>}
+        {tool.note && <span className="tool-note">{tool.note}</span>}
         <span className="sr-only"> (opens in a new tab)</span>
       </a>
     </LiquidBlock>

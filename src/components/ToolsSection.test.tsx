@@ -23,10 +23,12 @@ it("shows a letter tile and the bare host when a tool has no icon or note", () =
   expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
 });
 
-it("shows the full note and the host chip, and uses the icon when given", () => {
-  const note = "Where every layout starts before it reaches code.";
+it("shows the whole note with no clamp, the host chip, and the icon when given", () => {
+  const note = "Where every layout starts before it reaches code. ".repeat(8).trim();
   const { container } = render(<ToolsGrid tools={[{ name: "Figma", url: "https://www.figma.com/files", icon: "/figma.png", note }]} />);
-  expect(screen.getByText(note)).toBeDefined();
+  const shown = container.querySelector(".tool-note");
+  expect(shown?.textContent).toBe(note);
+  expect(shown?.className).not.toMatch(/clamp/);
   expect(container.querySelector(".tool-chip")?.textContent).toBe("figma.com");
   expect(container.querySelector("img")?.getAttribute("loading")).toBe("lazy");
   expect(screen.queryByTestId("tool-tile")).toBeNull();
