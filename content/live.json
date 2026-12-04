@@ -92,7 +92,7 @@
         "url": "/resume.pdf?v=4afccf7374"
       }
     ],
-    "about": "I'm Dray, a junior software developer who enjoys turning ideas into useful web and mobile apps. I graduated from the University College of the Cayman Islands in June 2025 with a Bachelor of Science in Computer Science (3.50 GPA) and earned my CAPM (Certified Associate in Project Management) in April 2025. Each role so far has added something new to my toolkit, from databases and CI/CD to mobile development, and I'm a quick learner who loves picking up the next technology.",
+    "about": "I'm Dray, a Full Stack developer who enjoys turning ideas into useful web and mobile apps. I graduated from the University College of the Cayman Islands in June 2025 with a Bachelor of Science in Computer Science (3.50 GPA) and earned my CAPM (Certified Associate in Project Management) in April 2025. Each role so far has added something new to my toolkit, from databases and CI/CD to mobile development, and I'm a quick learner who loves picking up the next technology.",
     "experience": [
       {
         "company": "Cayman Islands Government (CSD)",
@@ -226,6 +226,20 @@
       }
     ],
     "thoughts": [
+      {
+        "id": "post-1796402306",
+        "title": "GitHub Actions changed how I deploy software",
+        "date": "2026-12-04",
+        "excerpt": "GitHub Actions has helped me automate the journey from writing code to deploying it, making releases more consistent, reliable and manageable.",
+        "body": "GitHub Actions has become an important part of my development workflow. Instead of manually building, testing and deploying applications, I can define those processes in a workflow that runs automatically when changes are pushed or merged. It saves time, reduces human error and allows me to focus more on development.\n\nOne of the biggest benefits I’ve experienced is managing different deployment environments. Having separate development, staging and production environments gives me more control over how changes are introduced and validated before reaching users. Being able to review workflow logs and identify exactly where a deployment has failed also makes troubleshooting much easier.\n\nThere is a learning curve. Configuring workflows, managing environment variables, securing secrets and understanding why a pipeline fails all require time and patience. However, the more I work with GitHub Actions, the more I appreciate the importance of having a reliable CI/CD pipeline.\n\nI’ve come to realise that building software is only half the job. Having a reliable and repeatable way to deliver it is just as important.",
+        "tags": [
+          "GitHub",
+          "CI/CD",
+          "DevOps",
+          "Software development"
+        ],
+        "readMinutes": 1
+      },
       {
         "id": "2026-11-08-ai-is-a-tool-not-a-shortcut",
         "title": "AI is a tool, not a shortcut",
@@ -446,8 +460,8 @@
     "intervalSeconds": 30
   },
   "release": {
-    "version": "1.0",
-    "date": "2026-12-03",
-    "notes": "First release with majority of personal details provided."
+    "version": "1.1",
+    "date": "2026-12-04",
+    "notes": "- Wording changes.\n\n- Navbar changes on all media sizes, allow transistion between categories when reaching the bottom of the last section."
   }
 }
