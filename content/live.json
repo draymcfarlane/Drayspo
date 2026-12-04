@@ -89,7 +89,7 @@
       },
       {
         "label": "Resume PDF",
-        "url": "/resume.pdf?v=4afccf7374"
+        "url": "/resume.pdf?v=d62c88eafd"
       }
     ],
     "about": "I'm Dray, a Full Stack developer who enjoys turning ideas into useful web and mobile apps. I graduated from the University College of the Cayman Islands in June 2025 with a Bachelor of Science in Computer Science (3.50 GPA) and earned my CAPM (Certified Associate in Project Management) in April 2025. Each role so far has added something new to my toolkit, from databases and CI/CD to mobile development, and I'm a quick learner who loves picking up the next technology.",
@@ -454,14 +454,15 @@
         "id": "services",
         "label": "Services"
       }
-    ]
+    ],
+    "resumeFileName": "Deonaundray McFarlane - Resume"
   },
   "polling": {
     "intervalSeconds": 30
   },
   "release": {
-    "version": "1.2",
+    "version": "1.3",
     "date": "2026-12-04",
-    "notes": "- Wording changes"
+    "notes": "Trying to resolve performance issues on mobile devices with category transitions."
   }
 }
