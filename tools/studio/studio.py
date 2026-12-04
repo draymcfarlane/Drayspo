@@ -503,16 +503,48 @@ class Preview:
         if missing:
             raise RuntimeError("Preview needs " + " and ".join(missing) + " installed and on your PATH. See the README.")
 
-    def sync_code(self):
-        """Clone or fast-forward the site code (public repo, no token needed)."""
+    @property
+    def repo_url(self) -> str:
         s = self.settings
-        repo_url = f"https://github.com/{s['owner']}/{s['repo']}.git"
+        return s.get("site_repo_url") or f"https://github.com/{s['owner']}/{s['repo']}.git"
+
+    def _head(self) -> str:
         if not (SITE_DIR / ".git").exists():
+            return ""
+        return self._run("git", "-C", str(SITE_DIR), "rev-parse", "HEAD").strip()
+
+    def sync_code(self) -> bool:
+        """Clone or fast-forward the site code (public repo, no token needed). True when the code changed."""
+        s = self.settings
+        before = self._head()
+        if not before:
             SITE_DIR.parent.mkdir(parents=True, exist_ok=True)
-            self._run("git", "clone", "--depth", "1", "--branch", s["site_branch"], repo_url, str(SITE_DIR))
+            self._run("git", "clone", "--depth", "1", "--branch", s["site_branch"], self.repo_url, str(SITE_DIR))
         else:
             self._run("git", "-C", str(SITE_DIR), "fetch", "--depth", "1", "origin", s["site_branch"])
             self._run("git", "-C", str(SITE_DIR), "reset", "--hard", f"origin/{s['site_branch']}")
+        self.install_deps()
+        return self._head() != before
+
+    def refresh_code(self) -> bool:
+        """Bring the copy up to date with GitHub; a preview that's already running restarts on new code."""
+        changed = self.sync_code()
+        if changed and self.running:
+            self.log("The site's code changed on GitHub, so the preview restarts with it.")
+            self.stop()
+            self._wait_until_closed()
+        return changed
+
+    def _wait_until_closed(self, tries: int = 40):
+        """Wait until the old server stops answering, so the restart can take its port."""
+        for _ in range(tries):
+            try:
+                requests.get(self.url, timeout=0.5)
+            except requests.RequestException:
+                return
+            time.sleep(0.25)
+
+    def install_deps(self):
         lock = SITE_DIR / "bun.lock"
         stamp = SITE_DIR / "node_modules" / ".studio-lock"
         lock_hash = hashlib.sha256(lock.read_bytes()).hexdigest() if lock.exists() else "none"
@@ -2933,8 +2965,8 @@ class Studio(tk.Tk):
 
         def go():
             self.preview.check_tools()
-            if not self.preview.running:
-                self.preview.sync_code()
+            # Always fetch: after Sync from dev, a preview that's already open must pick up the new code.
+            self.preview.refresh_code()
             msg = self.preview.write_content(data)
             for rel, blob in assets:
                 target = SITE_DIR / "public" / rel

@@ -2,6 +2,10 @@
 
 Each version's notes appear in Studio's "A new version is ready" window and on its GitHub release. Versions have two numbers: v1.0, v1.1, v2.0.
 
+## v1.1 — 2026-12-04
+
+Preview draft now always shows the site's latest code. After Sync from dev, pressing Preview draft fetches the new code and, if a preview is already open, restarts it with that code. Before, an open preview kept showing the old design until you closed Studio.
+
 ## v1.0 — 2026-12-03
 
 The first release with two-number versions. Install it with DrayspoStudio-1.0-setup.exe from the release page; after that, Studio updates itself.
