@@ -141,16 +141,6 @@
         "repo": "https://github.com/draymcfarlane/Drayspo"
       },
       {
-        "name": "Caygo Driver",
-        "description": "The driver-side application for the Caygo transportation platform, supporting both Bus Drivers and Taxi Drivers.",
-        "tech": [
-          "TypeScript",
-          "JavaScript"
-        ],
-        "url": "",
-        "repo": "https://github.com/draymcfarlane/Caygo-Driver"
-      },
-      {
         "name": "Caygo",
         "description": "A modern transportation app built with React Native and Expo, providing seamless access to bus routes, taxi services, and transportation management in one unified platform for the Cayman Islands.",
         "tech": [
@@ -159,6 +149,16 @@
         ],
         "url": "",
         "repo": "https://github.com/draymcfarlane/Caygo"
+      },
+      {
+        "name": "Caygo Driver",
+        "description": "The driver-side application for the Caygo transportation platform, supporting both Bus Drivers and Taxi Drivers.",
+        "tech": [
+          "TypeScript",
+          "JavaScript"
+        ],
+        "url": "",
+        "repo": "https://github.com/draymcfarlane/Caygo-Driver"
       },
       {
         "name": "TimeCaddy",
@@ -179,7 +179,7 @@
           "React Native (Expo)"
         ],
         "url": "",
-        "repo": "https://github.com/draymcfarlane/"
+        "repo": "https://github.com/draymcfarlane/TrackIt"
       },
       {
         "name": "Muscle Workout App",
@@ -460,8 +460,8 @@
     "intervalSeconds": 30
   },
   "release": {
-    "version": "1.1",
+    "version": "1.2",
     "date": "2026-12-04",
-    "notes": "- Wording changes.\n\n- Navbar changes on all media sizes, allow transistion between categories when reaching the bottom of the last section."
+    "notes": "- Wording changes"
   }
 }
