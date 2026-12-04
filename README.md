@@ -137,7 +137,7 @@ bun run build    # static site in dist/client
 | `tools/studio/` | Drayspo Studio (Python and Tk), its installer and its tests |
 | `tools/upstream-sync/` | Copies Lovable's code into `main` |
 | `tools/content/` | Content schema checks used by Publish and Preview |
-| `tools/docs/` | Design specs, plans and the images in this README |
+| `tools/docs/readme/` | The images in this README |
 | `.github/workflows/` | Publish, Sync from upstream and Release Studio |
 
 <p align="center"><img src="tools/docs/readme/wave.svg" width="100%" alt=""></p>
