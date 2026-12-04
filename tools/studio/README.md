@@ -36,7 +36,7 @@ The token lives in Windows Credential Manager, never in a file.
 - **Sync ▾** › *Pull latest content* reloads your draft from GitHub; *Sync from dev* brings Lovable's latest design and code into the repo.
 - **Thoughts:** *Estimate minutes from post* and *Set link from title* (`#thoughts/<id>`).
 - **Music:** paste an Apple Music playlist link. *Start syncing music* reads what's playing in Apple Music, iTunes or music.apple.com every few seconds and updates the site.
-- **Resume:** *Choose new resume PDF…* checks it contains your name and cleans Word's metadata. It goes live when you Publish.
+- **Resume:** *Choose new resume PDF…* checks it contains your name and cleans Word's metadata. *Download name* sets the file name visitors get (empty means “<your name>-Resume.pdf”). Both go live when you Publish.
 
 ## Updates
 

@@ -65,3 +65,21 @@ def clean_resume(data: bytes, name: str) -> bytes:
 
 def short_hash(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()[:10]
+
+
+_NOT_IN_FILE_NAMES = re.compile(r'[\\/:*?"<>|\x00-\x1f\x7f]')
+
+
+def download_name(name: str, custom: str | None = "") -> str:
+    """The file name visitors get, by the same rule as the site's resumeFileName().
+
+    A custom name is used as typed, minus characters files can't have, with ".pdf" added
+    when missing. Without one: "Dray McFarlane" -> "Dray-McFarlane-Resume.pdf".
+    """
+    c = re.sub(r"\s+", " ", _NOT_IN_FILE_NAMES.sub("", custom or "")).strip().rstrip(". ")
+    has_ext = c.lower().endswith(".pdf")
+    if (c[:-4] if has_ext else c).strip():
+        return c if has_ext else f"{c}.pdf"
+    clean = re.sub(r"[^A-Za-z0-9\s-]", "", name.strip())
+    clean = re.sub(r"-+", "-", re.sub(r"\s+", "-", clean)).strip("-")
+    return f"{clean or 'Resume'}-Resume.pdf"

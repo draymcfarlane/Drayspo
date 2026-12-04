@@ -2403,8 +2403,17 @@ class Studio(tk.Tk):
     def _resume_tab(self, f):
         p = ttk.Frame(f, style="Panel.TFrame", padding=18)
         p.pack(fill="both", expand=True)
-        ttk.Label(p, text="The PDF visitors download. It's always saved as “<your name>-Resume.pdf”, and its title is set to your name.",
+        ttk.Label(p, text="The PDF visitors download. Its title is set to your name.",
                   style="Panel.TLabel").pack(anchor="w")
+        row = ttk.Frame(p, style="Panel.TFrame")
+        row.pack(anchor="w", fill="x", pady=(14, 0))
+        ttk.Label(row, text="Download name", style="Panel.TLabel").pack(side="left", padx=(0, 12))
+        content = self.draft["content"]
+        self.resume_name_var = tk.StringVar(value=content.get("resumeFileName", ""))
+        ttk.Entry(row, textvariable=self.resume_name_var, width=40).pack(side="left")
+        self.resume_name_var.trace_add("write", lambda *_: self.set_resume_name(self.resume_name_var.get()))
+        ttk.Label(p, text=f"Leave it empty to use “{resume_pdf.download_name(self.owner_name())}”. “.pdf” is added for you.",
+                  style="Panel.TLabel").pack(anchor="w", pady=(4, 0))
         self.resume_info = ttk.Label(p, text="", style="Panel.TLabel", justify="left")
         self.resume_info.pack(anchor="w", pady=(14, 14))
         bar = ttk.Frame(p, style="Panel.TFrame")
@@ -2428,12 +2437,23 @@ class Studio(tk.Tk):
             return
         name = self.owner_name()
         found = name.split()[-1].lower() in info["text"].lower()
-        file_name = re.sub(r"\s+", "-", re.sub(r"[^A-Za-z0-9\s-]", "", name).strip()) + "-Resume.pdf"
+        file_name = resume_pdf.download_name(name, self.draft["content"].get("resumeFileName"))
         self.resume_info.configure(text=(
             f"Title: {info['title'] or '(none)'}\n"
             f"Pages: {info['pages']}   ·   Size: {info['bytes'] // 1024} KB\n"
             f"Downloads as: {file_name}\n"
             f"{'✓ Your name appears in the resume' if found else '⚠ Your name was not found in the text'}"))
+
+    def set_resume_name(self, value: str):
+        """Save the download name in the draft; an empty one means the site's default."""
+        content = self.draft["content"]
+        value = value.strip()
+        if value:
+            content["resumeFileName"] = value
+        else:
+            content.pop("resumeFileName", None)
+        self.mark_dirty()
+        self.refresh_resume_info()
 
     def choose_resume(self):
         path = filedialog.askopenfilename(title="Choose your resume", filetypes=[("PDF files", "*.pdf")])

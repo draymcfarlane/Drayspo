@@ -2,6 +2,10 @@
 
 Each version's notes appear in Studio's "A new version is ready" window and on its GitHub release. Versions have two numbers: v1.0, v1.1, v2.0.
 
+## Unreleased
+
+Resume: a new Download name field sets the file name visitors get when they download your resume. Leave it empty to keep “<your name>-Resume.pdf”; “.pdf” is added for you. Like everything else, it goes live when you Publish.
+
 ## v1.1 — 2026-12-04
 
 Preview draft now always shows the site's latest code. After Sync from dev, pressing Preview draft fetches the new code and, if a preview is already open, restarts it with that code. Before, an open preview kept showing the old design until you closed Studio.
