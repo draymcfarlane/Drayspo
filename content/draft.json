@@ -89,7 +89,7 @@
       },
       {
         "label": "Resume PDF",
-        "url": "/resume.pdf?v=4afccf7374"
+        "url": "/resume.pdf?v=d62c88eafd"
       }
     ],
     "about": "I'm Dray, a Full Stack developer who enjoys turning ideas into useful web and mobile apps. I graduated from the University College of the Cayman Islands in June 2025 with a Bachelor of Science in Computer Science (3.50 GPA) and earned my CAPM (Certified Associate in Project Management) in April 2025. Each role so far has added something new to my toolkit, from databases and CI/CD to mobile development, and I'm a quick learner who loves picking up the next technology.",
@@ -261,7 +261,7 @@
     },
     "holo": {
       "photoUrl": "/dray-profile.png",
-      "cutout": false,
+      "cutout": true,
       "label": "Drayspo · ID",
       "stamp": "KY · 2025",
       "credential": "BSc CS · CAPM"
