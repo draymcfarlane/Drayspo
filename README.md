@@ -79,7 +79,7 @@
 - **Categories.** Each category is a column. Add sections, switch them between Shown and Hidden, or take them off the site without losing anything.
 - **Tools.** Make your own groups, and paste a whole list with **Add many…** (Name = Link = Description = Group). Studio fetches each tool's icon, falling back to the site's favicon.
 - **Everything else on the site:** profile, hero card photo, experience, skills, projects, thoughts, music and your resume PDF.
-- **Sync from dev** brings in the latest site code from Lovable. Publish does this first anyway.
+- **Sync from dev** brings in the latest site code from the site editor. Publish does this first anyway.
 - **Updates itself** from this repo's releases, with the notes shown before it installs.
 
 <table>
@@ -101,7 +101,7 @@
 
 ```mermaid
 flowchart LR
-  lovable["Lovable<br/>site design and code"] -- "Sync from upstream" --> main[("main")]
+  editor["Site editor<br/>site design and code"] -- "Sync from upstream" --> main[("main")]
   studio["Drayspo Studio"] -- "Save draft" --> content[("content branch")]
   studio -- "Publish vX.Y" --> publish{{"Publish workflow"}}
   main --> publish
@@ -113,13 +113,13 @@ flowchart LR
   releases -- "Check for updates" --> studio
   classDef app fill:#7C3AED,stroke:#5B21B6,color:#fff
   classDef flow fill:#DB2777,stroke:#9D174D,color:#fff
-  class studio,site,lovable app
+  class studio,site,editor app
   class publish,release flow
 ```
 
-- **The site's code** is designed and edited in Lovable. The **Sync from upstream** workflow copies it into `main`, so edits made directly to the app code here are overwritten by the next sync. See [`tools/upstream-sync/README.md`](tools/upstream-sync/README.md).
+- **The site's code** is designed and edited in the site editor. The **Sync from upstream** workflow copies it into `main`, so edits made directly to the app code here are overwritten by the next sync. See [`tools/upstream-sync/README.md`](tools/upstream-sync/README.md).
 - **The content** lives on the `content` branch. Studio writes the draft there, and **Publish** promotes it to `live.json`.
-- **Publish** brings in Lovable's latest code first, checks the content against the site's schema, runs the tests, builds, deploys to GitHub Pages and tags the release `site-vX.Y`.
+- **Publish** brings in the site editor's latest code first, checks the content against the site's schema, runs the tests, builds, deploys to GitHub Pages and tags the release `site-vX.Y`.
 - **Studio releases** are built on Windows whenever `tools/studio/VERSION` changes, and published as `studio-vX.Y` with the setup `.exe`.
 
 ## Working on the site locally
@@ -133,9 +133,9 @@ bun run build    # static site in dist/client
 
 | Folder | What's in it |
 | --- | --- |
-| `src/`, `public/` | The site, synced from Lovable. Don't edit the app code here. |
+| `src/`, `public/` | The site, synced from the site editor. Don't edit the app code here. |
 | `tools/studio/` | Drayspo Studio (Python and Tk), its installer and its tests |
-| `tools/upstream-sync/` | Copies Lovable's code into `main` |
+| `tools/upstream-sync/` | Copies the site editor's code into `main` |
 | `tools/content/` | Content schema checks used by Publish and Preview |
 | `tools/docs/readme/` | The images in this README |
 | `.github/workflows/` | Publish, Sync from upstream and Release Studio |
