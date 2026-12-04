@@ -461,8 +461,8 @@
     "intervalSeconds": 30
   },
   "release": {
-    "version": "1.3",
+    "version": "1.4",
     "date": "2026-12-04",
-    "notes": "Trying to resolve performance issues on mobile devices with category transitions."
+    "notes": "- Fix performance issues on mobile devices with liquid transitions."
   }
 }
